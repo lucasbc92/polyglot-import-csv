@@ -1,4 +1,4 @@
-% Cartas na manga (B1-B13, na ordem em que a teoria aparece no relatório): slides de apoio para perguntas previsíveis da banca.
+% Cartas na manga (B1-B14, na ordem em que a teoria aparece no relatório): slides de apoio para perguntas previsíveis da banca.
 % O rodapé mostra B1, B2, ... (\cartasnamanga = \appendix, com appendixnumberbeamer).
 % Sem sobreposições: cada carta aparece inteira quando chamada.
 
@@ -238,7 +238,32 @@
   {\scriptsize\color{black!60}Fonte: Tabela 12 do relatório.\par}
 \end{frame}
 
-% B7: a escolha automática do bloco (relatório §4.5.2 e §5.3.5; tab:qp5-auto = Tabela 22;
+% B7: escrita em lote e leitura em blocos (relatório §4.5.1); era o slide 13 do corpo até
+% 2026-11-23. Os números são os do §4.5.1, medidos com uma versão anterior da ferramenta (sem
+% a coleção orders do MongoDB): servem só de justificativa, e o Cap. 5 mede apenas a versão
+% final. Números de apoio: 14,54 contra 135,74 s em dez mil linhas, no modo multifonte; pico
+% de 75,9 contra 950,7 MB em cem mil linhas, com 10% a mais de tempo.
+\newcommand{\decisao}[3]{% #1 título, #2 o que faz, #3 ganho medido
+  \begin{painel}{#1}{}
+    #2\par\medskip
+    {\large #3\par}
+  \end{painel}}
+\begin{frame}{Escrita em lote e leitura em blocos}
+  \begingroup\small\tcbset{equal height group=decisoes, halign=flush left}
+  \begin{minipage}[t]{0.485\textwidth}\vspace{0pt}
+    \decisao{Escrita em lote}{Converte uma coluna inteira de uma vez e grava muitos
+      registros por comando.}{\destaque{$9{,}3\times$ mais rápida} que gravar linha a linha}
+  \end{minipage}\hfill
+  \begin{minipage}[t]{0.485\textwidth}\vspace{0pt}
+    \decisao{Leitura em blocos}{Lê cada arquivo em blocos: o pico de memória acompanha o
+      bloco.}{\destaque{Pico $12{,}5\times$ menor} que materializar a fonte inteira}
+  \end{minipage}\par
+  \endgroup
+  \vfill
+  \bknota{Fonte: §4.5 do relatório; ganhos medidos com uma versão anterior da ferramenta.}
+\end{frame}
+
+% B8: a escolha automática do bloco (relatório §4.5.2 e §5.3.5; tab:qp5-auto = Tabela 22;
 % conferência do modelo de pico no último parágrafo do §5.3.5).
 \begin{frame}{A escolha automática do bloco}
   \begin{minipage}[t]{0.42\textwidth}
@@ -282,7 +307,7 @@
   \bknota{Fonte: §4.5.2, §5.3.5 e Tabela 22 do relatório.}
 \end{frame}
 
-% B8: Cassandra e o ambiente (relatório §5.2; tab:escrita-sgbd = Tabela 16, N = 262.144,
+% B9: Cassandra e o ambiente (relatório §5.2; tab:escrita-sgbd = Tabela 16, N = 262.144,
 % multifonte, campanha de tempo; linhas processadas pela escrita, antes da eliminação de
 % duplicatas; §5.3.1: 270,51 s dos 393,70 s da escrita, 68,7%; §5.4.1: restrição de
 % ambiente; §6.1: SGBDs dedicados e o caminho de escrita do Cassandra além da concorrência
@@ -331,7 +356,7 @@
   \end{minipage}
 \end{frame}
 
-% B9: onde está o tempo, em detalhe (relatório §5.3.1; Tabelas 15 e 16). Os painéis de vazão
+% B10: onde está o tempo, em detalhe (relatório §5.3.1; Tabelas 15 e 16). Os painéis de vazão
 % por SGBD e do Cassandra do slide 16 da v2.1; a barra empilhada ficou no slide 16 da v2.2.
 \begin{frame}{Onde está o tempo, em detalhe}
   \begingroup\footnotesize\tcbset{equal height group=b12, halign=flush left}
@@ -371,7 +396,7 @@
    tempo.}
 \end{frame}
 
-% B10: multifonte versus combinado (relatório §5.3.2; Tabela 17), o slide 17 da v2.1 inteiro.
+% B11: multifonte versus combinado (relatório §5.3.2; Tabela 17), o slide 17 da v2.1 inteiro.
 \begin{frame}{Multifonte \textit{versus} combinado, em detalhe}
   \begin{minipage}[t]{0.50\textwidth}
     \vspace{0pt}
@@ -410,7 +435,7 @@
   \bknota{Fonte: Tabela 17 do relatório; $N = \num{262144}$.}
 \end{frame}
 
-% B11: custo da validação prévia e tamanhos do bloco e do lote (relatório §5.3.4 e §5.3.5;
+% B12: custo da validação prévia e tamanhos do bloco e do lote (relatório §5.3.4 e §5.3.5;
 % Tabelas 19, 20 e 21), o slide 19 da v2.1 inteiro. A campanha exploratória (bloco e lote)
 % é outra campanha: N = 131.072, multifonte.
 \begin{frame}{Validação prévia e bloco de leitura, em detalhe}
@@ -467,7 +492,7 @@
    multifonte.}
 \end{frame}
 
-% B12: ameaças à validade (relatório §5.4.1, sec:ameacas-validade; dados sintéticos: §5.1.1).
+% B13: ameaças à validade (relatório §5.4.1, sec:ameacas-validade; dados sintéticos: §5.1.1).
 \begin{frame}{Ameaças à validade}
   \begingroup\footnotesize\tcbset{equal height group=b9, halign=flush left}%
   \begin{minipage}[t]{0.32\textwidth}\vspace{0pt}
@@ -504,7 +529,7 @@
   \bknota{Fonte: §5.4.1 do relatório.}
 \end{frame}
 
-% B13: referências, em ABNT (formato autor-data do relatório), só das obras citadas nos
+% B14: referências, em ABNT (formato autor-data do relatório), só das obras citadas nos
 % slides: slide 7 (PEREIRA; GUERRA; ROSA, 2025; SACHDEVA; VASAVA, 2024) e slide 23
 % (ARAUJO; SILVA; MELLO, 2025). Dados de docs-tcc/references.bib (pereira2025transparent,
 % sachdeva2024plugging) e, para Araujo et al., do spec (ERBD 2025,

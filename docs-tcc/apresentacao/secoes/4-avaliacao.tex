@@ -6,7 +6,7 @@
 % Tempo e memória vêm de campanhas distintas: cada slide declara a sua na "Fonte:".
 % v2.2 (ordem pedida pelo autor): metodologia; QP1 e QP4 (onde está o tempo); QP3 sozinha (o
 % dado mais importante); QP2 e QP5 (os modos e o bloco, ligados pela escolha automática).
-% O que saiu dos slides está nas cartas B8 a B11 e no roteiro de estudo.
+% O que saiu dos slides está nas cartas B9 a B12 e no roteiro de estudo.
 \newcommand{\avfonte}[1]{{\scriptsize\raggedright\color{black!60}Fonte: #1\par}}
 % Legenda abaixo de cada gráfico (regra do orientador); o título do slide diz a conclusão.
 \newcommand{\avlegenda}[1]{{\footnotesize\raggedright #1\par}}
@@ -21,10 +21,10 @@
   avescuro/.style={fill=ufscazul, draw=ufscazul}}
 \newcommand{\avitem}[2]{\destaque{#1}\enspace #2\par\smallskip}
 \newcommand{\avqp}[2]{\makebox[2.4em][l]{\destaque{#1}}#2\par}
-% Tabelas compactas (usadas nas cartas B10 e B11).
+% Tabelas compactas (usadas nas cartas B11 e B12).
 \newcommand{\avtabela}{\footnotesize\setlength{\tabcolsep}{4pt}%
   \setlength{\aboverulesep}{0.3ex}\setlength{\belowrulesep}{0.4ex}}
-% Altura da barra empilhada (slide QP1 e QP4 e carta B9).
+% Altura da barra empilhada (slide QP1 e QP4 e carta B10).
 \newcommand{\avH}{24}
 % Painel de conclusão: #1 título, #2 número em destaque, #3 explicação.
 \newcommand{\avconclusao}[3]{%
@@ -64,7 +64,7 @@
 % 393,70 de 493,15 s); as leituras de inferência e de validação são o custo da validação
 % prévia, e somam 20,2% na Tabela 19 (20,1% com os arredondamentos da Tabela 15). À direita, a
 % faixa da QP4 com a frase do §5.4: "a validação prévia dos dados custa entre 18% e 23% do
-% tempo da importação". A vazão por SGBD e o peso do Cassandra (54,9%) estão na carta B9.
+% tempo da importação". A vazão por SGBD e o peso do Cassandra (54,9%) estão na carta B10.
 \newcommand{\avbarra}{%
   \begin{tikzpicture}[x=1mm, y=1mm, every node/.style={inner sep=1pt}]
     % de baixo para cima: escrita, validação, inferência
@@ -149,10 +149,9 @@
 % colunas e 44% das células ficam vazias; a principal vantagem do multifonte é a organização
 % (§5.3.2: "Além do desempenho, o modo multifonte tem vantagens de organização"). QP5: ler a
 % maior fonte inteira é o mais rápido; o lote não tem efeito mensurável e fica fixo em 2.048
-% linhas nos dois modos. Gancho com a QP2 (§5.3.2): a memória livre limitou o bloco, e mais no
-% combinado, cujo arquivo é maior (38 contra 63 MB); daí o pico menor do combinado (141,9
-% contra 253,8 MB), que o lê em cerca de quinze blocos, contra quatro leituras em blocos da
-% maior fonte do multifonte. As tabelas estão nas cartas B10 e B11.
+% linhas nos dois modos. A ligação com a QP2 (a memória livre limita o bloco, 38 contra 63
+% MB, e daí o pico menor do combinado) saiu do slide a pedido do autor; fica no roteiro, para
+% a arguição. As tabelas estão nas cartas B11 e B12.
 \begin{frame}[label=modos]{Multifonte mais organizado; bloco automático}
   \begingroup\footnotesize\tcbset{equal height group=avmodos, halign=flush left}
   \begin{minipage}[t]{0.485\textwidth}\vspace{0pt}
@@ -165,9 +164,7 @@
   \onslide<2->{%
   \begin{minipage}[t]{0.485\textwidth}\vspace{0pt}
     \avconclusao{Bloco e lote (QP5)}{automáticos}{Ler a maior fonte inteira é o mais rápido;
-      o lote não tem efeito e fica em \num{2048} linhas nos dois modos.\par\smallskip
-      \destaque{Ligação com a QP2:} a memória livre limita o bloco, e mais no combinado,
-      que é maior: 38 contra 63~MB. Daí o pico menor do combinado.}
+      o lote não tem efeito e fica em \num{2048} linhas nos dois modos.}
   \end{minipage}}\par
   \endgroup
   \vfill

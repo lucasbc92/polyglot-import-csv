@@ -2,8 +2,8 @@
 # Compila o roteiro de estudo e confere as regras dele.
 # Uso: bash verificar-roteiro.sh [página ...]
 #   [página]  páginas do PDF do roteiro a renderizar em render/roteiro-<P>.png (60 dpi)
-# Confere: 22 seções (abertura, 20 slides de conteúdo e fechamento); soma dos tempos-alvo dos
-# 20 slides entre 840 e 870 s; nenhuma referência indefinida (as miniaturas vêm dos rótulos
+# Confere: 20 seções (abertura, 18 slides de conteúdo e fechamento); soma dos tempos-alvo dos
+# 18 slides entre 810 e 840 s; nenhuma referência indefinida (as miniaturas vêm dos rótulos
 # do deck, lidos de apresentacao.aux).
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -11,13 +11,13 @@ cd "$(dirname "$0")"
 falha() { echo "FALHA: $*" >&2; exit 1; }
 
 n=$(grep -c '^\\slideroteiro{' roteiro-estudo.tex || true)
-[ "$n" -eq 22 ] || falha "22 seções esperadas, $n encontradas"
+[ "$n" -eq 20 ] || falha "20 seções esperadas, $n encontradas"
 
 # \slideroteiro{rótulo}{revelação}{segundos}{título}: campos 2 e 6 ao separar por { e }.
 soma=$(grep '^\\slideroteiro{' roteiro-estudo.tex \
   | awk -F'[{}]' '$2 != "roteiro" && $2 != "fechamento" { s += $6 } END { print s + 0 }')
-[ "$soma" -ge 840 ] && [ "$soma" -le 870 ] \
-  || falha "soma dos 20 slides de conteúdo: $soma s; esperado entre 840 e 870"
+[ "$soma" -ge 810 ] && [ "$soma" -le 840 ] \
+  || falha "soma dos 18 slides de conteúdo: $soma s; esperado entre 810 e 840"
 
 # O roteiro lê apresentacao.aux e apresentacao.pdf: recompila o deck se alguma fonte for
 # mais nova que o PDF.

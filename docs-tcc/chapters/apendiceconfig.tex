@@ -1,18 +1,14 @@
 \chapter{Arquivos de Configuração do Cenário Exemplo}
 \label{ap:config}
 
-Este apêndice reproduz os arquivos de configuração do cenário exemplo utilizado no
-capítulo~4, tal como se encontram no diretório \texttt{data/ecommerce/} do repositório da
-ferramenta: o arquivo de importação no modo multifonte \texttt{import\_config.json}
-(Listagem~\ref{lst:import-config-full}), cujos fragmentos por SGBD ilustraram a
-seção~\ref{sec:config-format}; a sua variante para o modo combinado
-\texttt{import\_config\_combined.json} (Listagem~\ref{lst:import-combined-sources}); e o
-arquivo de conexão \texttt{dbms\_config.json} (Listagem~\ref{lst:dbms-config-full}). Junto
-com o arquivo de dados reproduzido no Apêndice~\ref{ap:csv}, eles constituem as entradas
-completas do exemplo, e neles podem ser conferidas as entidades, fontes e chaves que
-fundamentam as saídas gravadas da seção~\ref{sec:importacao-sgbds} e as contagens
-da Tabela~\ref{tab:dryrun}. O arquivo de importação inclui a coleção \texttt{orders} do
-MongoDB, dividida por estado com o operador \texttt{each} (Listagem~\ref{lst:each-orders}).
+Este apêndice reproduz os arquivos de configuração do cenário exemplo do Capítulo~4, como
+estão em \texttt{data/ecommerce/}: o arquivo de importação do modo multifonte,
+\texttt{import\_config.json} (Listagem~\ref{lst:import-config-full}); o seu bloco
+\texttt{sources} no modo combinado, de \texttt{import\_config\_combined.json}
+(Listagem~\ref{lst:import-combined-sources}); e o arquivo de conexão,
+\texttt{dbms\_config.json} (Listagem~\ref{lst:dbms-config-full}). Com o arquivo de dados do
+Apêndice~\ref{ap:csv}, eles são as entradas completas do exemplo, de que resultam as saídas
+da Seção~\ref{sec:importacao-sgbds} e as contagens da Tabela~\ref{tab:dryrun}.
 
 \section{Arquivo de Importação (\texttt{import\_config.json})}
 
@@ -207,16 +203,12 @@ MongoDB, dividida por estado com o operador \texttt{each} (Listagem~\ref{lst:eac
 
 \section{Arquivo de Importação no Modo Combinado (\texttt{import\_\allowbreak config\_\allowbreak combined.json})}
 
-No modo combinado, uma única fonte declara o arquivo largo \texttt{ecommerce\_\allowbreak join.csv} com
-a marca \texttt{origin\_column}, que instrui a ferramenta a tratar a primeira coluna de cada
-linha como a sua origem. O restante do arquivo --- os mapeamentos de \texttt{postgres},
-\texttt{mongodb}, \texttt{cassandra}, \texttt{redis} e \texttt{neo4j} --- é
-\textbf{idêntico} ao do arquivo multifonte da Listagem~\ref{lst:import-config-full}: as
-entidades continuam a referir-se às origens pelos mesmos nomes (\texttt{stock},
-\texttt{purchase}, \texttt{select\_product} e \texttt{add\_to\_cart}). A
-Listagem~\ref{lst:import-combined-sources} reproduz apenas o bloco \texttt{sources} que
-distingue os dois arquivos; as reticências indicam o trecho de mapeamento omitido por ser
-igual ao já apresentado.
+No modo combinado, uma única fonte declara o arquivo \texttt{ecommerce\_\allowbreak
+join.csv}, com \texttt{origin\_column}, que faz a ferramenta tomar a primeira coluna de cada
+linha como a sua origem. Os blocos de SGBD são iguais aos do arquivo multifonte da
+Listagem~\ref{lst:import-config-full}, já que as entidades citam as origens pelos mesmos
+nomes. A Listagem~\ref{lst:import-combined-sources} reproduz só o bloco \texttt{sources}; as
+reticências marcam o mapeamento omitido.
 
 \begin{lstlisting}[style=jsonstyle,caption={Bloco \texttt{sources} do arquivo de importação no modo combinado (\texttt{import\_config\_combined.json}).},label={lst:import-combined-sources}]
 {

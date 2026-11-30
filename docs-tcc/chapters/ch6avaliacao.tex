@@ -1,145 +1,106 @@
-\chapter{Avaliação de Desempenho}
+\chapter{Avaliação}
 \label{cap:avaliacao}
 
-Este capítulo avalia empiricamente o desempenho da versão final da PolyglotImportCSV. A
-avaliação foi listada como objetivo específico no Capítulo~\ref{cap:introducao} e apoia-se
-no subsistema de métricas descrito na seção~\ref{sec:observabilidade}, que cronometra cada
-fase da importação, e em um executor de campanhas, que repete as importações, limpa os
-SGBDs entre elas e consolida os resultados. O objetivo não é eleger o ``melhor'' SGBD ---
-os cinco atendem a modelos de dados distintos ---, mas caracterizar o custo de importar um
-mesmo conjunto de dados para cinco paradigmas e verificar como esse custo cresce com o
-volume de dados. As alternativas abandonadas durante o projeto --- a escrita linha a linha e
-a carga do arquivo inteiro na memória --- não são medidas aqui; os números que justificaram
-abandoná-las estão na seção~\ref{sec:estrategias-escrita}.
+Este capítulo avalia a versão final da Polyglot Import CSV em duas frentes. A primeira,
+quantitativa, mede o custo de importar um mesmo conjunto de dados para os cinco SGBDs e como
+esse custo cresce com o volume, usando as métricas da Seção~\ref{sec:observabilidade} e um
+programa que repete as importações, limpa os SGBDs entre elas e consolida os resultados. O
+objetivo não é eleger o melhor SGBD, já que os cinco atendem a modelos de dados distintos. A
+segunda frente, qualitativa, compara o uso da ferramenta com o dos importadores nativos de cada
+SGBD (Seção~\ref{sec:comparacao-nativos}).
 
-A prática de comparar sistemas de dados sob uma carga sintética controlada e reproduzível
-segue a tradição consolidada por \citeonline{cooper2010benchmarking} com o \textit{Yahoo!
-Cloud Serving Benchmark} (YCSB), que estabeleceu o gerador de carga determinístico e as
-métricas de \textit{throughput} como base para avaliar sistemas de dados heterogêneos. No
-contexto específico de persistência poliglota, \citeonline{vanlanduyt2023comparative} e
-\citeonline{ye2023benchmark} conduzem comparações de desempenho entre múltiplos modelos de
-dados sob uma carga comum --- o mesmo princípio que orienta este capítulo, aqui aplicado à
-etapa de \textbf{importação} e não à de consulta.
+Comparar sistemas de dados sob uma carga sintética controlada e reproduzível é a prática do
+\textit{Yahoo! Cloud Serving Benchmark} (YCSB) \cite{cooper2010benchmarking}, que usa um
+gerador de carga determinístico e mede a vazão. \citeonline{vanlanduyt2023comparative} e
+\citeonline{ye2023benchmark} comparam vários modelos de dados sob uma carga comum na etapa de
+consulta; este capítulo aplica o mesmo princípio à etapa de importação.
 
 \section{Metodologia}
 \label{sec:metodologia-avaliacao}
 
-A avaliação é organizada em torno de cinco \textbf{questões de pesquisa} (QP), respondidas
-na seção~\ref{sec:resultados}, na mesma ordem:
+A avaliação quantitativa responde a cinco questões de pesquisa (QP), na
+Seção~\ref{sec:resultados}:
 
 \begin{itemize}
-  \item \textbf{QP1 --- Custo por fase e por SGBD.} Como o tempo de uma importação se divide
-        entre as fases de inferência, validação e escrita, e quanto cada SGBD leva para
-        gravar a sua parte dos dados?
-  \item \textbf{QP2 --- Modos de importação.} Importar a partir de um CSV por tipo de evento
-        (modo multifonte) ou de um único CSV combinado impõe custos distintos, e que
-        vantagens tem cada modo?
-  \item \textbf{QP3 --- Escalabilidade.} Como o tempo e o pico de memória crescem com o
-        volume de dados: linearmente ou mais que linearmente?
-  \item \textbf{QP4 --- Custo da validação prévia.} Que fração do tempo de uma importação as
-        leituras de inferência e de validação ocupam?
-  \item \textbf{QP5 --- Tamanhos do bloco e do lote.} Como os tamanhos do bloco de leitura e
-        do lote de gravação afetam o tempo e o pico de memória, e que valores a ferramenta
-        deve escolher automaticamente?
+  \item QP1: como o tempo de uma importação se divide entre inferência, validação e escrita,
+        e quanto cada SGBD leva para gravar a sua parte?
+  \item QP2: que custos e vantagens têm o modo multifonte, com um CSV por tipo de evento, e o
+        modo combinado, com um único CSV?
+  \item QP3: o tempo e o pico de memória crescem linearmente com o volume de dados?
+  \item QP4: que fração do tempo de uma importação as leituras de inferência e de validação
+        ocupam?
+  \item QP5: como os tamanhos do bloco de leitura e do lote de gravação afetam o tempo e a
+        memória, e que valores a ferramenta deve escolher sozinha?
 \end{itemize}
 
 \subsection{Geração dos Dados}
 \label{sec:geracao-dados}
 
-A carga de trabalho é produzida por um \textbf{gerador determinístico} que sintetiza o
-domínio de comércio eletrônico do cenário exemplo (seção~\ref{sec:exemplo-linha}) a partir de
-um único parâmetro de escala $N$: o número total de linhas dos quatro CSVs, que o gerador
-divide entre as fontes em proporções fixas. Em $N = \num{262144}$, por exemplo, a fonte
-\texttt{stock} tem \num{30433} linhas, \texttt{purchase} tem \num{101797},
-\texttt{select\_product} tem \num{66702} e \texttt{add\_to\_cart} tem \num{63212}.
-
-Os valores sintetizados derivam de uma \textbf{semente}: o número que inicializa o gerador
-de números pseudoaleatórios. A mesma semente produz sempre a mesma sequência de valores e,
-portanto, os mesmos arquivos, byte a byte; o valor usado, 42, é arbitrário --- o que
-importa é que seja fixo. Os arquivos preservam a integridade referencial entre as fontes
-(todo produto referenciado em uma compra existe no estoque), e, como a carga é idêntica em
-todas as execuções, apenas o tempo e a memória variam entre elas. O uso de um gerador
-sintético parametrizável, em vez de um conjunto de dados fixo, segue a mesma orientação
-metodológica do YCSB \cite{cooper2010benchmarking}.
-
-Foram medidos seis volumes: $N = \num{1024}$, \num{16384}, \num{32768}, \num{65536},
-\num{131072} e \num{262144} linhas. A partir de \num{16384}, cada volume é o dobro do
-anterior, o que torna direta a leitura do crescimento.
+Os dados são produzidos por um gerador determinístico que sintetiza o domínio do cenário
+exemplo (Seção~\ref{sec:exemplo-linha}) a partir de um parâmetro de escala $N$, o total de
+linhas dos quatro CSVs, divididas entre as fontes em proporções fixas. Em $N =
+\num{262144}$, por exemplo, \texttt{stock} tem \num{30433} linhas, \texttt{purchase},
+\num{101797}, \texttt{select\_product}, \num{66702} e \texttt{add\_to\_cart}, \num{63212}. Os
+valores derivam de uma semente fixa (42), de modo que os arquivos são os mesmos, byte a byte,
+em todas as execuções, e só o tempo e a memória variam. Os arquivos preservam a integridade
+referencial: todo produto comprado existe no estoque. Foram medidos seis volumes, $N =
+\num{1024}$, \num{16384}, \num{32768}, \num{65536}, \num{131072} e \num{262144} linhas; a
+partir de \num{16384}, cada volume é o dobro do anterior.
 
 \subsection{Protocolo de Medição}
 \label{sec:protocolo-medicao}
 
-Cada \textbf{célula} experimental é uma combinação de volume e modo de importação
-(multifonte ou combinado). Antes de cada execução, os cinco SGBDs são \textbf{limpos}: as
-estruturas de destino são esvaziadas, de modo que nenhuma execução se beneficia de dados ou
-de \textit{caches} deixados pela anterior. Cada célula é executada \textbf{três vezes}, e o
-valor reportado é a \textbf{mediana} das três, robusta a uma eventual execução anômala. O
-tempo total de uma importação é a soma das medianas das suas fases.
+Cada célula experimental é uma combinação de volume e modo de importação. Antes de cada
+execução, os cinco SGBDs são esvaziados, para que nenhuma execução aproveite dados ou
+\textit{caches} da anterior. Cada célula é executada três vezes, e o valor reportado é a
+mediana. O tempo total é a soma das medianas das fases.
 
-Tempo e memória são medidos em execuções separadas, por um motivo prático. Para obter o
-pico de memória, o Python precisa registrar cada alocação de memória feita pelo programa
-(com o módulo \texttt{tracemalloc}), e esse registro deixa a importação mais lenta --- e de
-forma desigual entre as fases. Na importação multifonte de \num{262144} linhas desta
-avaliação, o registro deixou a importação inteira $2{,}5$ vezes mais lenta, mas a fase de
-inferência, que aloca muita memória, ficou $5{,}4$ vezes mais lenta, e a escrita no
-Cassandra, que passa a maior parte do tempo esperando o SGBD, apenas $1{,}6$ vez. Os tempos de uma
-execução que mede memória estariam, portanto, inflados e distorcidos entre as fases. Por
-isso, cada célula é executada em duas \textbf{campanhas} idênticas em carga e configuração:
-uma \textbf{sem} o registro de memória, de onde vêm todos os tempos, e outra \textbf{com}
-ele, de onde vêm todos os picos de memória. As duas campanhas processaram exatamente as
-mesmas contagens de linhas em todas as células, o que confirma que executam a mesma carga.
-As duas campanhas fazem três execuções por célula; o pico reportado é a mediana dos três
-picos.
+Tempo e memória vêm de execuções separadas. Para medir o pico de memória, o Python registra
+cada alocação (módulo \texttt{tracemalloc}), o que deixa a importação mais lenta, e de forma
+desigual entre as fases: na importação multifonte de \num{262144} linhas, o registro deixou a
+importação $2{,}5$ vezes mais lenta, a inferência, que aloca muita memória, $5{,}4$ vezes, e a
+escrita no Cassandra, que passa a maior parte do tempo esperando o SGBD, $1{,}6$ vez. Por isso,
+cada célula foi executada em duas campanhas iguais em carga e configuração: uma sem o registro,
+de onde vêm os tempos, e outra com ele, de onde vêm os picos. As duas processaram as mesmas
+contagens de linhas em todas as células.
 
-Os tamanhos do bloco de leitura e do lote de gravação são os que a ferramenta escolhe
-sozinha (seção~\ref{sec:modelos-execucao}). Como a escolha do bloco depende da memória livre
-no momento, ela foi feita \textbf{uma vez por célula}, no início da campanha de tempo, e
-registrada nos metadados; todas as repetições da célula, nas duas campanhas, usaram o mesmo
-bloco. Os blocos escolhidos estão na Tabela~\ref{tab:qp5-auto}.
+Os tamanhos do bloco e do lote são os da escolha automática (Seção~\ref{sec:modelos-execucao}).
+Como o bloco depende da memória livre, ele foi escolhido uma vez por célula, no início da
+campanha de tempo, e usado em todas as repetições das duas campanhas
+(Tabela~\ref{tab:qp5-auto}); o lote foi o padrão, de \num{2048} linhas. Os resultados brutos
+estão no repositório\footnote{\url{https://github.com/lucasbc92/polyglot-import-csv/tree/v3.2.0/benchmarks/v4}:
+pastas \texttt{timings} (tempos) e \texttt{memory} (picos de memória).}, e a fonte de cada
+tabela indica a pasta de origem dos números.
 
-Os resultados brutos de cada campanha (um arquivo CSV e um JSON com os metadados) estão no
-repositório do projeto\footnote{\url{https://github.com/lucasbc92/polyglot-import-csv/tree/v3.2.0/benchmarks/v4}:
-pasta \texttt{timings} (tempos) e pasta \texttt{memory} (picos de memória).}, e a ``Fonte'' de
-cada tabela indica de qual das duas pastas vêm os seus números. Quando uma tabela mostra
-tempo e pico de memória lado a lado, cada valor vem da sua campanha, como indica a legenda;
-os dois nunca são lidos de uma mesma execução.
-
-\section{Configuração Experimental}
+\subsection{Ambiente}
 \label{sec:config-experimental}
 
-Todos os experimentos rodaram em um mesmo computador, com processador Intel Core i5-8265U
-(8 processadores lógicos), 8~GB de memória e armazenamento SSD, sob Windows~11 (\textit{build}
-10.0.26300), com Python 3.14.5. Os cinco SGBDs foram providos por contêineres Docker, nas
-versões indicadas na Tabela~\ref{tab:ambiente-sgbds}, dentro de uma máquina virtual Docker de
-$3{,}88$~GiB e 8 processadores, que partilha a memória do computador com a ferramenta. O
-Cassandra opera em um único nó, com fator de replicação 1 e \textit{heap} de 1~GB --- uma
-restrição de ambiente que se mostra relevante na fase de escrita. Com os contêineres no ar,
-restavam 922~MB de memória livre no computador quando os blocos foram escolhidos; no início
-de cada célula da campanha de tempo, a memória livre ficou entre 594 e 905~MB.
+Os experimentos rodaram em um computador com processador Intel Core i5-8265U (8 processadores
+lógicos), 8~GB de memória e SSD, sob Windows~11, com Python 3.14.5. Os SGBDs rodaram em
+contêineres Docker (Tabela~\ref{tab:ambiente-sgbds}), em uma máquina virtual de $3{,}88$~GiB e 8
+processadores que partilha a memória do computador com a ferramenta. O Cassandra opera em um
+único nó, com fator de replicação 1 e \textit{heap} de 1~GB. Com os contêineres no ar, restavam
+922~MB livres quando os blocos foram escolhidos.
 
 \begin{table}[H]
   \caption{Imagens Docker dos SGBDs utilizadas na avaliação.}
   \label{tab:ambiente-sgbds}
   \centering
-  \begin{tabular}{l l}
+  \setlength{\tabcolsep}{2.5pt}
+  \begin{tabular}{l l l l l}
     \toprule
-    \textbf{SGBD} & \textbf{Imagem Docker} \\
+    \textbf{PostgreSQL} & \textbf{Redis} & \textbf{MongoDB} & \textbf{Cassandra} & \textbf{Neo4j} \\
     \midrule
-    PostgreSQL & \texttt{postgres:16-alpine} \\
-    Redis      & \texttt{redis:7-alpine} \\
-    MongoDB    & \texttt{mongo:7} \\
-    Cassandra  & \texttt{cassandra:4.1} \\
-    Neo4j      & \texttt{neo4j:5-community} \\
+    \texttt{postgres:16-alpine} & \texttt{redis:7-alpine} & \texttt{mongo:7} & \texttt{cassandra:4.1} & \texttt{neo4j:5-community} \\
     \bottomrule
   \end{tabular}
   \par\vspace{4pt}
   {\footnotesize Fonte: Elaborado pelo autor (2026), a partir de \texttt{docker-compose.yml}.}
 \end{table}
 
-A carga gravada é a do cenário exemplo completo (seção~\ref{sec:exemplo-linha}). Para
-entender por que alguns SGBDs levam mais tempo para gravar, convém lembrar o que cada um
-recebe, resumido na Tabela~\ref{tab:carga-sgbd}: o Cassandra grava os eventos das quatro
-fontes, enquanto o Redis, por exemplo, grava apenas as seleções e os carrinhos.
+A carga gravada é a do cenário exemplo completo, e o que cada SGBD recebe ajuda a entender os
+tempos de escrita. A Tabela~\ref{tab:carga-sgbd} resume essa carga: o Cassandra grava os
+eventos das quatro fontes, enquanto o Redis grava só as seleções e os carrinhos.
 
 \begin{table}[H]
   \caption{O que cada SGBD grava no cenário exemplo, e de quais fontes.}
@@ -164,23 +125,18 @@ fontes, enquanto o Redis, por exemplo, grava apenas as seleções e os carrinhos
   {\footnotesize Fonte: Elaborado pelo autor (2026), a partir de \texttt{data/ecommerce/import\_config.json}.}
 \end{table}
 
-A ferramenta foi medida sem as opções \texttt{-{}-chunk-size} e \texttt{-{}-batch-size}:
-o bloco de leitura é o da escolha automática, que varia com o volume e o modo
-(Tabela~\ref{tab:qp5-auto}), e o lote de gravação é o padrão de \num{2048} linhas.
-
 \section{Resultados}
 \label{sec:resultados}
 
-Exceto a seção~\ref{sec:res-escala}, que percorre os seis volumes medidos, as seções a seguir
+Exceto a Seção~\ref{sec:res-escala}, que percorre os seis volumes, as seções a seguir
 apresentam os resultados do maior volume, $N = \num{262144}$ linhas.
 
 \subsection{Custo por Fase e por SGBD (QP1)}
 \label{sec:res-fases}
 
-A Tabela~\ref{tab:fases} divide o tempo de uma importação de \num{262144} linhas entre as
-suas fases, nos dois modos. A escrita nos bancos domina o custo: no modo multifonte, ela
-responde por $79{,}8\%$ do tempo total, e as leituras de inferência e de validação, juntas,
-pelos $20{,}2\%$ restantes.
+A Tabela~\ref{tab:fases} divide o tempo de uma importação entre as fases. A escrita domina:
+no modo multifonte, responde por $79{,}8\%$ do tempo, e as leituras de inferência e de
+validação, juntas, pelos $20{,}2\%$ restantes.
 
 \begin{table}[H]
   \caption{Tempo por fase de uma importação ($N = \num{262144}$), em segundos. Campanha de tempo.}
@@ -198,21 +154,19 @@ pelos $20{,}2\%$ restantes.
     Escrita no Redis       &  13{,}95 &  2{,}8\% &  30{,}39 \\
     Escrita no Neo4j       &  55{,}25 & 11{,}2\% &  64{,}97 \\
     \midrule
-    \textbf{Total}         & 493{,}15 & 100\%    & 526{,}17 \\
+    Total                  & 493{,}15 & 100\%    & 526{,}17 \\
     \bottomrule
   \end{tabular}
   \par\vspace{4pt}
   {\footnotesize Fonte: Elaborado pelo autor (2026), a partir da pasta \texttt{timings}.}
 \end{table}
 
-Como a escrita concentra o custo, convém abri-la por SGBD. A Tabela~\ref{tab:escrita-sgbd}
-apresenta, para a importação multifonte, o número de linhas que a escrita processa em cada
-SGBD, o tempo de escrita e a vazão (\textit{throughput}) resultante, em linhas processadas
-por segundo. Os valores variam por uma ordem de grandeza: o Redis processa cerca de
-\num{9310} linhas por segundo, enquanto o Cassandra fica em $969$.
+A Tabela~\ref{tab:escrita-sgbd} abre a escrita por SGBD, com as linhas que cada um recebe, o
+tempo e a vazão. A vazão varia por uma ordem de grandeza, de \num{9310} linhas por segundo no
+Redis a $969$ no Cassandra.
 
 \begin{table}[H]
-  \caption{Escrita por SGBD em uma importação multifonte ($N = \num{262144}$): linhas processadas, antes da eliminação de duplicatas. Campanha de tempo.}
+  \caption{Escrita por SGBD em uma importação multifonte ($N = \num{262144}$), com as linhas antes da eliminação de duplicatas. Campanha de tempo.}
   \label{tab:escrita-sgbd}
   \centering
   \begin{tabular}{l r r r}
@@ -230,30 +184,17 @@ por segundo. Os valores variam por uma ordem de grandeza: o Redis processa cerca
   {\footnotesize Fonte: Elaborado pelo autor (2026), a partir da pasta \texttt{timings}.}
 \end{table}
 
-O Cassandra sozinho responde por $68{,}7\%$ da fase de escrita e por $54{,}9\%$ da
-importação inteira. Parte dessa diferença vem da carga: como mostra a
-Tabela~\ref{tab:carga-sgbd}, o Cassandra grava os eventos das quatro fontes --- todas as
-\num{262144} linhas ---, enquanto o Redis grava apenas as seleções e os carrinhos. A outra
-parte vem do ambiente em que o Cassandra roda (seção~\ref{sec:config-experimental}), discutido
-na seção~\ref{sec:discussao-avaliacao}.
+O Cassandra responde por $68{,}7\%$ da escrita e por $54{,}9\%$ da importação inteira. Parte
+disso vem da carga, já que ele grava todas as \num{262144} linhas, e parte vem do ambiente em
+que roda, discutido na Seção~\ref{sec:discussao-avaliacao}. As linhas processadas não são
+todas registros novos, porque os dados são redundantes: as \num{30433} linhas de estoque citam
+apenas 304 categorias distintas, e as \num{101797} compras foram feitas por \num{3043}
+compradores, que viram \num{3043} nós \texttt{User} no Neo4j.
 
-As linhas processadas não correspondem todas a registros novos, porque os dados do cenário
-são redundantes. A Tabela~\ref{tab:escrita-sgbd} conta as linhas que cada SGBD recebe; a
-eliminação de duplicatas vem depois. No arquivo de estoque, por exemplo, a 8.ª e a 11.ª linha de dados
-descrevem produtos diferentes (\texttt{Product8} e \texttt{Product11}), mas ambas trazem a
-mesma categoria (\texttt{category\_id} 9, \texttt{Categoria9}): a tabela
-\texttt{categories} do PostgreSQL recebe as duas linhas e guarda uma só. Em
-\num{262144} linhas, as \num{30433} linhas de estoque citam apenas 304 categorias distintas,
-e, no Neo4j, as \num{101797} compras foram feitas por apenas \num{3043} compradores
-distintos, que viram \num{3043} nós \texttt{User}.
-
-\subsection{Modos de Importação: Multifonte \textit{versus} Combinado (QP2)}
+\subsection{Multifonte \textit{versus} Combinado (QP2)}
 \label{sec:res-modos}
 
-Os dois modos de importação --- um CSV por tipo de evento ou um único CSV combinado ---
-gravam os mesmos dados. A Tabela~\ref{tab:multi-combined} compara-os quanto ao tamanho dos
-arquivos, ao bloco de leitura escolhido, às leituras de inferência e de validação, ao tempo
-total e ao pico de memória.
+Os dois modos gravam os mesmos dados. A Tabela~\ref{tab:multi-combined} os compara.
 
 \begin{table}[H]
   \caption{Multifonte \textit{versus} combinado ($N = \num{262144}$). Tempos da campanha de tempo; picos da campanha de memória.}
@@ -275,42 +216,34 @@ total e ao pico de memória.
   \end{tabular}
   \par\vspace{4pt}
   {\footnotesize $^{*}$Na ordem \texttt{stock}, \texttt{purchase}, \texttt{select\_product} e \texttt{add\_to\_cart}.\par
-  Fonte: Elaborado pelo autor (2026). Tamanho, colunas e células vazias dos arquivos gerados; tempos da pasta \texttt{timings}; memória da pasta \texttt{memory}. Tamanho em MB de $10^6$ bytes; memória em MB de $2^{20}$ bytes (MiB).}
+  Fonte: Elaborado pelo autor (2026), a partir dos arquivos gerados e das pastas \texttt{timings} e \texttt{memory}. Tamanho em MB de $10^6$ bytes; memória em MiB.}
 \end{table}
 
-O arquivo combinado é $20\%$ \textbf{maior}, porque todos os tipos de evento partilham um
-único cabeçalho de 39 colunas e cada linha preenche apenas as do seu tipo: $44\%$ das
-células do arquivo ficam vazias, contra nenhuma nos arquivos do modo multifonte. A leitura
-de inferência, que percorre o arquivo inteiro, leva $14\%$ mais tempo no combinado, e a de
-validação, $6\%$ mais. A escrita também fica mais lenta onde o SGBD lê pouco do
-arquivo: na gravação, cada SGBD relê as fontes de que precisa (seção~\ref{sec:algoritmo}).
-No modo multifonte, o Redis relê apenas os arquivos de seleções e de carrinhos ($15{,}30$~MB),
-enquanto no combinado relê o arquivo inteiro ($75{,}92$~MB) --- e a sua escrita passa de
-$13{,}95$ para $30{,}39$~s. No total, a importação combinada leva $7\%$ mais tempo.
+O arquivo combinado é $20\%$ maior, porque todos os eventos partilham um cabeçalho de 39
+colunas e cada linha preenche só as do seu tipo, o que deixa $44\%$ das células vazias. A
+leitura de inferência leva $14\%$ mais tempo no combinado, e a de validação, $6\%$ mais. A
+escrita também fica mais lenta nos SGBDs que usam pouco do arquivo, porque cada SGBD relê as
+fontes de que precisa: no multifonte, o Redis relê só os arquivos de seleções e de carrinhos
+($15{,}30$~MB), e no combinado, o arquivo inteiro ($75{,}92$~MB), e a sua escrita passa de
+$13{,}95$ para $30{,}39$~s. No total, o combinado leva $7\%$ mais tempo.
 
-O pico de memória, ao contrário, é \textbf{menor} no combinado ($141{,}9$ contra
-$253{,}8$~MB), e a causa é o bloco, não o modo. Nesse volume, a memória livre limitou o
-bloco nos dois modos, e mais no combinado: como a base do pico previsto cresce com o tamanho
-dos arquivos, e o arquivo combinado é maior, sobrou menos para o bloco (38 contra 63~MB). A
-comparação de tempo entre os modos inclui, portanto, o efeito de blocos diferentes: no
-multifonte, só a maior fonte, \texttt{purchase}, foi lida em mais de um bloco (quatro),
-enquanto o arquivo combinado foi lido em cerca de quinze.
+O pico de memória é menor no combinado ($141{,}9$ contra $253{,}8$~MB) por causa do bloco, e
+não do modo. Nesse volume, a memória livre limitou o bloco nos dois modos, e mais no
+combinado, cujo arquivo maior aumenta a base do pico previsto (38 contra 63~MB de bloco). No
+multifonte, só a fonte \texttt{purchase} foi lida em mais de um bloco (quatro); o arquivo
+combinado foi lido em cerca de quinze.
 
-Além do desempenho, o modo multifonte tem vantagens de \textbf{organização}. Cada arquivo
-traz apenas as colunas do seu tipo de evento, o que o torna mais fácil de ler, de validar e
-de produzir: cada um pode vir de um sistema diferente e ser atualizado independentemente
-dos demais. A opção \texttt{-{}-source} (seção~\ref{sec:visao-geral}) substitui uma fonte
-isolada --- por exemplo, apenas as compras ---, enquanto no modo combinado só o arquivo
-inteiro pode ser substituído. A vantagem do modo combinado é a simplicidade de um único
-arquivo, formato natural quando a origem dos dados já é um registro único de vários tipos
-de eventos.
+Além do tempo, o multifonte tem vantagens de organização. Cada arquivo traz só as colunas do
+seu tipo de evento, pode vir de um sistema diferente e pode ser trocado sozinho com
+\texttt{-{}-source}; no combinado, só o arquivo inteiro pode ser trocado. A vantagem do
+combinado é ter um único arquivo, o formato natural quando a origem já é um registro único de
+vários tipos de evento.
 
 \subsection{Escalabilidade (QP3)}
 \label{sec:res-escala}
 
-A Tabela~\ref{tab:escala} mostra o tempo total, o tempo por linha e o pico de memória nos
-seis volumes, nos dois modos. O bloco de leitura de cada célula é o da
-Tabela~\ref{tab:qp5-auto}.
+A Tabela~\ref{tab:escala} mostra o tempo total, o tempo por linha e o pico de memória nos seis
+volumes, com o bloco de cada célula indicado na Tabela~\ref{tab:qp5-auto}.
 
 \begin{table}[H]
   \caption{Tempo total, tempo por linha e pico de memória por volume. Tempos da campanha de tempo; picos da campanha de memória.}
@@ -331,38 +264,32 @@ Tabela~\ref{tab:qp5-auto}.
     \bottomrule
   \end{tabular}
   \par\vspace{4pt}
-  {\footnotesize Fonte: Elaborado pelo autor (2026). Tempos da pasta \texttt{timings}; picos da pasta \texttt{memory}.}
+  {\footnotesize Fonte: Elaborado pelo autor (2026), a partir das pastas \texttt{timings} e \texttt{memory}.}
 \end{table}
 
-O \textbf{tempo cresce linearmente com o volume}. A partir de \num{16384} linhas, cada
-linha custa entre $1{,}8$ e $2{,}5$~ms, sem tendência de alta: o tempo por linha de
-\num{262144} linhas é até menor que o de \num{16384}. Em \num{1024} linhas, o tempo por
-linha é bem maior (de $8{,}7$ a $11{,}3$~ms) porque os custos fixos de cada execução --- conexão aos cinco
-SGBDs, preparo das estruturas de destino e leitura dos cabeçalhos --- pesam mais que os
-dados. Para medir o crescimento sem esse efeito, ajustou-se uma reta aos pontos de
-\num{16384} linhas em diante, em escala logarítmica ($\log t = a + b \log N$): o expoente
-$b$ indica como o tempo cresce --- $b = 1$ significa crescimento proporcional ao volume,
-$b = 2$, quadrático. O expoente obtido é $b = 0{,}90$ no modo multifonte e $b = 0{,}95$ no
-combinado, ambos próximos de 1. Ficar um pouco abaixo de 1 é efeito dos custos fixos, que
-ainda pesam em \num{16384} linhas: descontando de cada volume o tempo total da importação
-de \num{1024} linhas, que é quase só custo fixo, o expoente passa a $1{,}01$ no multifonte e
-$1{,}04$ no combinado --- o crescimento proporcional ao volume que se espera de uma
-importação que percorre os dados um número fixo de vezes. A Figura~\ref{fig:escala} mostra o mesmo resultado: em
-escala logarítmica nos dois eixos, os pontos dos dois modos acompanham a reta de
-crescimento linear.
+O tempo cresce linearmente com o volume. A partir de \num{16384} linhas, cada linha custa
+entre $1{,}8$ e $2{,}5$~ms, sem tendência de alta. Em \num{1024} linhas, o custo por linha é
+bem maior ($8{,}7$ a $11{,}3$~ms), porque os custos fixos de cada execução, como conectar aos
+cinco SGBDs, preparar as estruturas e ler os cabeçalhos, pesam mais que os dados. Uma reta
+ajustada aos pontos a partir de \num{16384} linhas, em escala logarítmica ($\log t = a + b
+\log N$), dá o expoente $b$ do crescimento, em que $b = 1$ é crescimento proporcional e $b =
+2$, quadrático. O expoente é $0{,}90$ no multifonte e $0{,}95$ no combinado. Descontando de
+cada volume o tempo da importação de \num{1024} linhas, que é quase só custo fixo, ele passa
+a $1{,}01$ e $1{,}04$. A Figura~\ref{fig:escala} mostra que os pontos dos dois modos
+acompanham a reta de crescimento linear.
 
 \begin{figure}[H]
   \centering
   \begin{tikzpicture}
     \begin{loglogaxis}[
-      width=12cm, height=7cm,
+      width=12cm, height=6.5cm,
       xlabel={Linhas ($N$)},
       ylabel={Tempo total (s)},
       xmin=700, xmax=400000,
       ymin=5, ymax=1000,
       xtick={1024,16384,65536,262144},
       xticklabels={\num{1024},\num{16384},\num{65536},\num{262144}},
-      legend style={at={(0.5,-0.22)}, anchor=north, legend columns=-1,
+      legend style={at={(0.5,-0.25)}, anchor=north, legend columns=-1,
         /tikz/every even column/.append style={column sep=0.6cm}},
       legend cell align=left,
       grid=major,
@@ -373,76 +300,56 @@ crescimento linear.
       \legend{multifonte, combinado, crescimento linear}
     \end{loglogaxis}
   \end{tikzpicture}
-  \caption{Tempo total de importação em função do volume, em escala logarítmica nos dois eixos. A reta tracejada representa o crescimento linear (tempo proporcional ao volume) a partir do ponto de \num{16384} linhas do modo multifonte. Campanha de tempo.}
+  \caption{Tempo total de importação em função do volume, em escala logarítmica nos dois eixos. A reta tracejada é o crescimento linear a partir do ponto de \num{16384} linhas do modo multifonte.}
   \label{fig:escala}
   \par\vspace{4pt}
   {\footnotesize Fonte: Elaborado pelo autor (2026), a partir da pasta \texttt{timings}.}
 \end{figure}
 
-O \textbf{pico de memória acompanha o bloco de leitura, e não o volume}. Enquanto o bloco
-lê a maior fonte inteira, o pico cresce com os dados, mas menos que eles: no modo
-multifonte, de \num{16384} para \num{131072} linhas (8 vezes mais dados), o pico passa de
-$58{,}4$ para $195{,}4$~MB ($3{,}3$ vezes). Quando a memória livre passa a limitar o bloco, o
-pico deixa de acompanhar o volume. No multifonte, de \num{131072} para \num{262144} linhas,
-o bloco cai de 97 para 63~MB e o pico cresce apenas $30\%$, para $253{,}8$~MB. No combinado,
-o bloco cai de 116 para 38~MB e o pico \textbf{diminui}, de $209{,}3$ para $141{,}9$~MB,
-embora o volume dobre. De \num{1024} para \num{262144} linhas ($256$ vezes mais dados), o
-pico cresce $24$ vezes no multifonte e $13$ vezes no combinado.
-
-Como o bloco muda de uma célula para outra, esses picos não medem o crescimento da memória
-com o volume sob um bloco fixo, e por isso não se ajustou um expoente a eles. Mesmo com o
-bloco limitado, o pico não fica constante: a base cresce com os dados, por causa dos
-conjuntos de chaves distintas que a validação e a escrita no Neo4j guardam
-(seção~\ref{sec:modelos-execucao}). O efeito do tamanho do bloco sobre o pico, isolado em um
-volume fixo, é o objeto da QP5.
+O pico de memória acompanha o bloco de leitura, e não o volume. Enquanto o bloco lê a maior
+fonte inteira, o pico cresce menos que os dados: no multifonte, de \num{16384} para
+\num{131072} linhas (8 vezes mais dados), ele passa de $58{,}4$ para $195{,}4$~MB ($3{,}3$
+vezes). Quando a memória livre limita o bloco, o pico deixa de acompanhar o volume: de
+\num{131072} para \num{262144} linhas, o bloco cai de 97 para 63~MB no multifonte, e o pico
+cresce só $30\%$; no combinado, o bloco cai de 116 para 38~MB, e o pico diminui, de $209{,}3$
+para $141{,}9$~MB. Como o bloco muda de uma célula para outra, não se ajustou um expoente aos
+picos. Mesmo com o bloco limitado, o pico não fica constante, por causa dos conjuntos de
+chaves distintas guardados pela validação e pela escrita no Neo4j.
 
 \subsection{Custo da Validação Prévia (QP4)}
 \label{sec:res-validacao}
 
-As leituras de inferência e de validação são o preço de conferir os dados antes de gravar.
-A Tabela~\ref{tab:custo-validacao} mostra a fração do tempo total que elas ocupam, por
-volume e modo.
+A Tabela~\ref{tab:custo-validacao} mostra a fração do tempo total ocupada pelas leituras de
+inferência e de validação.
 
 \begin{table}[H]
   \caption{Fração do tempo total ocupada pelas leituras de inferência e de validação. Campanha de tempo.}
   \label{tab:custo-validacao}
   \centering
-  \begin{tabular}{r r r}
+  \begin{tabular}{l r r r r r r}
     \toprule
-    \textbf{Linhas} & \textbf{Multifonte} & \textbf{Combinado} \\
+    \textbf{Linhas} & \num{1024} & \num{16384} & \num{32768} & \num{65536} & \num{131072} & \num{262144} \\
     \midrule
-    \num{1024}   & 28{,}9\% & 29{,}3\% \\
-    \num{16384}  & 19{,}3\% & 22{,}9\% \\
-    \num{32768}  & 19{,}1\% & 23{,}0\% \\
-    \num{65536}  & 17{,}9\% & 19{,}3\% \\
-    \num{131072} & 17{,}9\% & 18{,}2\% \\
-    \num{262144} & 20{,}2\% & 20{,}4\% \\
+    Multifonte & 28{,}9\% & 19{,}3\% & 19{,}1\% & 17{,}9\% & 17{,}9\% & 20{,}2\% \\
+    Combinado  & 29{,}3\% & 22{,}9\% & 23{,}0\% & 19{,}3\% & 18{,}2\% & 20{,}4\% \\
     \bottomrule
   \end{tabular}
   \par\vspace{4pt}
   {\footnotesize Fonte: Elaborado pelo autor (2026), a partir da pasta \texttt{timings}.}
 \end{table}
 
-A partir de \num{16384} linhas, a validação prévia custa entre $18\%$ e $23\%$ do tempo
-total; em \num{1024} linhas, a fração é maior porque a escrita, que
-domina nos volumes maiores, ainda é pequena. Em troca desse custo, nenhum problema nos
-dados chega a uma gravação parcial: a importação termina antes de gravar qualquer dado
-quando encontra um valor que não converte para o tipo da sua coluna, um valor que o tipo
-declarado no SGBD recusaria, uma chave vazia ou uma referência pendente --- uma chave
-estrangeira do PostgreSQL ou uma aresta do Neo4j que aponta para uma chave inexistente
-(seção~\ref{sec:validacao}).
+A partir de \num{16384} linhas, a validação prévia custa entre $18\%$ e $23\%$ do tempo total;
+em \num{1024} linhas, a fração é maior porque a escrita ainda é pequena. Em troca, nenhum dos
+problemas que ela detecta chega a uma gravação parcial (Seção~\ref{sec:validacao}).
 
 \subsection{Tamanhos do Bloco e do Lote (QP5)}
 \label{sec:res-bloco}
 
 Uma campanha exploratória mediu o efeito dos dois tamanhos em \num{131072} linhas, no modo
-multifonte, variando um de cada vez: blocos de leitura de 16, 32, 64, 128 e 256~MB, com o
-lote fixo em \num{2048} linhas, e lotes de gravação de 512, \num{1024}, \num{2048},
-\num{4096} e \num{8192} linhas, com o bloco fixo em 128~MB. Como nas demais campanhas, o
-tempo é a mediana de três repetições sem o registro de alocações, e o pico vem de execuções
-com o registro (uma por célula). Nesse volume, a maior fonte, \texttt{purchase}, ocupa
-cerca de 95{,}5~MB na memória: os blocos de 16 a 64~MB a leem em vários pedaços, e os de 128
-e 256~MB, inteira. A Tabela~\ref{tab:qp5-bloco} mostra o eixo do bloco.
+multifonte, variando um de cada vez: blocos de 16 a 256~MB, com lote de \num{2048} linhas, e
+lotes de 512 a \num{8192} linhas, com bloco de 128~MB. Nesse volume, a maior fonte,
+\texttt{purchase}, ocupa cerca de 95{,}5~MB na memória: os blocos de 16 a 64~MB a leem em
+pedaços, e os de 128 e 256~MB, inteira. A Tabela~\ref{tab:qp5-bloco} mostra o efeito do bloco.
 
 \begin{table}[H]
   \caption{Efeito do tamanho do bloco de leitura ($N = \num{131072}$, multifonte, lote de \num{2048} linhas).}
@@ -460,22 +367,21 @@ e 256~MB, inteira. A Tabela~\ref{tab:qp5-bloco} mostra o eixo do bloco.
     \bottomrule
   \end{tabular}
   \par\vspace{4pt}
-  {\footnotesize Fonte: Elaborado pelo autor (2026). Tempos de \texttt{benchmarks/v4-explore/chunks-timings/}; picos de \texttt{benchmarks/v4-explore/chunks-memory/}.}
+  {\footnotesize Fonte: Elaborado pelo autor (2026), a partir de \texttt{benchmarks/v4-explore/chunks-timings/} e \texttt{chunks-memory/}.}
 \end{table}
 
-As medianas misturam repetições feitas em momentos diferentes, e o ambiente variou entre
-elas: na terceira passada pela matriz, todas as células ficaram mais lentas, e uma execução
-chegou a 471~s. A comparação mais justa é, portanto, dentro de uma mesma passada. Nas duas
-primeiras, cada bloco de 16 a 64~MB foi mais lento que cada um dos dois blocos que leem a
-fonte inteira; em média, os blocos menores levaram $14\%$ a mais na primeira passada e $21\%$
-a mais na segunda. O pico de memória cresce com o bloco até que ele contenha a maior fonte
-inteira e, a partir daí, para de crescer: é o mesmo, 195{,}5~MB, com 128 e com 256~MB. Ler
-a maior fonte de uma vez é, assim, o que torna a importação mais rápida, e um bloco maior
-que ela só ocupa memória.
+O ambiente variou entre as passadas pela matriz: na terceira, todas as células ficaram mais
+lentas, e uma execução chegou a 471~s. Comparando dentro de uma mesma passada, nas duas
+primeiras cada bloco de 16 a 64~MB foi mais lento que os dois blocos que leem a fonte
+inteira, em média $14\%$ na primeira passada e $21\%$ na segunda. O pico cresce com o bloco
+até que ele contenha a maior fonte e, daí em diante, para de crescer (195{,}5~MB com 128 e
+com 256~MB). Ler a maior fonte de uma vez é o que torna a importação mais rápida, e um bloco
+maior que ela só ocupa memória.
 
-O lote de gravação, ao contrário, não teve efeito mensurável, como mostra a
-Tabela~\ref{tab:qp5-lote}. As medianas ficaram a até $8{,}5\%$ da melhor, e o pico de memória
-quase não variou.
+O lote de gravação não teve efeito mensurável (Tabela~\ref{tab:qp5-lote}). O lote de
+\num{2048} linhas foi o mais rápido em duas das três passadas, por $2{,}5\%$ e $7{,}0\%$, e o
+de \num{8192}, na terceira; essas margens são da ordem da variação de uma mesma célula entre
+passadas, que foi de $3{,}5\%$ a $24\%$.
 
 \begin{table}[H]
   \caption{Efeito do tamanho do lote de gravação ($N = \num{131072}$, multifonte, bloco de 128~MB).}
@@ -493,115 +399,151 @@ quase não variou.
     \bottomrule
   \end{tabular}
   \par\vspace{4pt}
-  {\footnotesize Fonte: Elaborado pelo autor (2026). Tempos de \texttt{benchmarks/v4-explore/batches-timings/}; picos de \texttt{benchmarks/v4-explore/batches-memory/}.}
+  {\footnotesize Fonte: Elaborado pelo autor (2026), a partir de \texttt{benchmarks/v4-explore/batches-timings/} e \texttt{batches-memory/}.}
 \end{table}
 
-O lote de \num{2048} linhas foi o mais rápido em duas das três passadas, por margens de
-$2{,}5\%$ e $7{,}0\%$, e o de \num{8192} linhas, na terceira. Essas margens são da mesma
-ordem da variação de uma mesma célula entre passadas, que foi de $3{,}5\%$ a $24\%$ nessa
-campanha. Nenhum lote mostrou, portanto, vantagem acima do ruído da medição.
-
-Desses resultados sai a \textbf{escolha automática} dos dois tamanhos, descrita na
-seção~\ref{sec:modelos-execucao}. O lote fica fixo em \num{2048} linhas, o melhor nas medianas
-e o do meio do intervalo permitido. O bloco é o que lê a maior fonte inteira, a menos que a
-memória livre do computador não comporte o pico previsto; nesse caso, é o maior bloco que
-cabe. Para prever o pico, a campanha exploratória e a campanha de escalabilidade forneceram
-um modelo simples: o pico cresce cerca de 1,08~MB por MB de bloco e tem uma base que cresce
-com o tamanho dos arquivos em disco. O pico previsto deve caber em $25\%$ da memória livre
-lida no início da execução.
-
-A Tabela~\ref{tab:qp5-auto} mostra o bloco que a regra escolheu para cada volume na campanha
-deste capítulo, com 922~MB livres no início. Até \num{131072} linhas no modo
-multifonte, o bloco lê a maior fonte inteira; nos volumes maiores, sobretudo no modo
-combinado, cujo único arquivo contém todas as linhas, a memória livre passa a limitar o bloco.
+Desses resultados sai a escolha automática (Seção~\ref{sec:modelos-execucao}): o lote fica em
+\num{2048} linhas, e o bloco é o que lê a maior fonte inteira, a menos que o pico previsto
+não caiba em $25\%$ da memória livre. O modelo de pico, uma base que cresce com o tamanho dos
+arquivos mais cerca de 1,08~MB por MB de bloco, foi ajustado com as campanhas exploratória e
+de escalabilidade. A Tabela~\ref{tab:qp5-auto} mostra o bloco escolhido em cada célula da
+campanha deste capítulo.
 
 \begin{table}[H]
-  \caption{Bloco de leitura escolhido pela regra automática na campanha final, em MB, com cerca de 920~MB de memória livre.}
+  \caption{Bloco de leitura escolhido pela regra automática, em MB, com cerca de 920~MB de memória livre.}
   \label{tab:qp5-auto}
   \centering
-  \begin{tabular}{r r r}
+  \begin{tabular}{l r r r r r r}
     \toprule
-    \textbf{Volume ($N$)} & \textbf{Multifonte} & \textbf{Combinado} \\
+    \textbf{Linhas} & \num{1024} & \num{16384} & \num{32768} & \num{65536} & \num{131072} & \num{262144} \\
     \midrule
-    \num{1024}   & 16 & 16 \\
-    \num{16384}  & 16 & 35 \\
-    \num{32768}  & 24 & 71 \\
-    \num{65536}  & 48 & 141 \\
-    \num{131072} & 97 & 116$^{*}$ \\
-    \num{262144} & 63$^{*}$ & 38$^{*}$ \\
+    Multifonte & 16 & 16 & 24 & 48 & 97 & 63$^{*}$ \\
+    Combinado  & 16 & 35 & 71 & 141 & 116$^{*}$ & 38$^{*}$ \\
     \bottomrule
   \end{tabular}
   \par\vspace{4pt}
   {\footnotesize $^{*}$ Limitado pela memória livre; nos demais, o bloco lê a maior fonte inteira (16~MB é o mínimo). Fonte: Elaborado pelo autor (2026), a partir dos metadados de \texttt{benchmarks/v4/timings/}.}
 \end{table}
 
-Os picos medidos nessa campanha (Tabela~\ref{tab:escala}) permitem conferir o modelo nas
-três células em que a memória limitou o bloco. O orçamento era de $230{,}5$~MB ($25\%$ de
-922~MB). No multifonte de \num{262144} linhas, o pico medido foi de $253{,}8$~MB: $10\%$
-acima do orçamento. No combinado, o modelo errou para o outro lado: os picos medidos foram
-de $209{,}3$~MB em \num{131072} linhas e de $141{,}9$~MB em \num{262144}, este $38\%$
-abaixo do orçamento. O modelo foi ajustado apenas no modo multifonte; no combinado, ele
-superestima o pico, e a regra escolhe um bloco menor que o necessário, o que custa tempo sem
-necessidade. A margem de $25\%$ absorveu o erro no multifonte, mas a regra pede um ajuste
-próprio para o modo combinado.
+Nas três células em que a memória limitou o bloco, o orçamento era de $230{,}5$~MB ($25\%$ de
+922~MB). No multifonte de \num{262144} linhas, o pico medido foi de $253{,}8$~MB, $10\%$ acima
+do orçamento. No combinado, o modelo errou para o outro lado: os picos foram de $209{,}3$~MB em
+\num{131072} linhas e de $141{,}9$~MB em \num{262144}, este $38\%$ abaixo do orçamento. O modelo
+foi ajustado só no multifonte; no combinado, superestima o pico e escolhe um bloco menor que o
+necessário, o que custa tempo.
 
-\section{Análise e Discussão}
+\section{Comparação com os Importadores Nativos}
+\label{sec:comparacao-nativos}
+
+Para comparar a ferramenta com os importadores nativos, a carga do cenário exemplo foi escrita
+também com o importador de cada SGBD, da forma como um usuário a escreveria sem a ferramenta.
+Os roteiros estão na pasta \texttt{benchmarks/\allowbreak native-baseline} do repositório. A
+Tabela~\ref{tab:nativos-carga} resume o que cada SGBD exigiu além do próprio importador.
+
+\begin{table}[H]
+  \caption{O que a carga do cenário exemplo exige além do importador nativo de cada SGBD.}
+  \label{tab:nativos-carga}
+  \centering
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{l >{\raggedright\arraybackslash}p{2.9cm} >{\raggedright\arraybackslash}p{9.6cm}}
+    \toprule
+    \textbf{SGBD} & \textbf{Importador} & \textbf{Trabalho adicional} \\
+    \midrule
+    PostgreSQL & \texttt{COPY} & copiar os CSVs para o servidor, de onde o \texttt{COPY} os lê; criar tabelas de passagem com colunas de texto; escrever o SQL que projeta as colunas, converte os tipos, elimina duplicatas e cria as chaves estrangeiras \\
+    MongoDB & \texttt{mongoimport} & escrever as agregações que montam os subdocumentos, convertem as datas e dividem os pedidos por estado \\
+    Cassandra & \texttt{COPY FROM} (\texttt{cqlsh}) & criar o \textit{keyspace} e a tabela; escrever um programa que une as quatro fontes nas colunas da tabela, porque o comando exige que o CSV tenha as colunas da tabela \\
+    Redis & \texttt{redis-cli -{}-pipe} & escrever um programa que converte cada linha em um comando \texttt{SET}, com o valor em JSON \\
+    Neo4j & \texttt{LOAD CSV} & copiar os CSVs para a pasta de importação do servidor; escrever o Cypher que cria as restrições, os nós e as arestas \\
+    \bottomrule
+  \end{tabular}
+  \par\vspace{4pt}
+  {\footnotesize Fonte: Elaborado pelo autor (2026), a partir de \texttt{benchmarks/native-baseline}.}
+\end{table}
+
+Com os importadores nativos, a mesma carga ficou espalhada em quatro roteiros, em SQL,
+JavaScript, CQL e Cypher, e em um programa que prepara os dados do Cassandra e gera os
+comandos do Redis, executados em cinco etapas separadas. Com a Polyglot Import CSV, ela é o
+arquivo de importação do Apêndice~\ref{ap:config} e um comando. A
+Tabela~\ref{tab:nativos-comparacao} resume as diferenças.
+
+\begin{table}[H]
+  \caption{Importadores nativos e Polyglot Import CSV na carga do cenário exemplo.}
+  \label{tab:nativos-comparacao}
+  \centering
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{>{\raggedright\arraybackslash}p{2.9cm} >{\raggedright\arraybackslash}p{5.8cm} >{\raggedright\arraybackslash}p{5.8cm}}
+    \toprule
+    \textbf{Aspecto} & \textbf{Importadores nativos} & \textbf{Polyglot Import CSV} \\
+    \midrule
+    Descrição da carga & um roteiro por SGBD, em linguagens diferentes & um arquivo JSON, conferido por JSON Schema \\
+    Transformação & escrita à parte, depois ou antes da importação & declarada no mapeamento \\
+    Tipos & cada importador decide; datas e números podem ficar como texto & inferidos por coluna e convertidos aos tipos nativos \\
+    Validação antes de gravar & nenhuma & três etapas; nada é gravado se houver problema \\
+    Revisão sem gravar & não há & simulação, com as linhas de cada destino \\
+    Arquivos & copiados para o servidor no PostgreSQL e no Neo4j & lidos pela ferramenta, na máquina do usuário \\
+    Execução & cinco, um SGBD por vez & uma \\
+    \bottomrule
+  \end{tabular}
+  \par\vspace{4pt}
+  {\footnotesize Fonte: Elaborado pelo autor (2026).}
+\end{table}
+
+A diferença mais importante aparece quando os dados têm um erro, como um valor que não
+converte para o tipo esperado. O \texttt{COPY} do PostgreSQL desfaz a sua própria carga, mas
+não a dos comandos anteriores \cite{postgresql_copy}. O \texttt{mongoimport}, sem tipos
+declarados, grava o valor como texto, sem aviso \cite{mongodb_mongoimport}. O \texttt{COPY
+FROM} do \texttt{cqlsh} descarta a linha, registra-a em um arquivo de erros e continua
+\cite{cassandra_cqlsh}. O Redis grava o valor como veio, pois não o interpreta. No
+\texttt{LOAD CSV}, funções de conversão como \texttt{toInteger} devolvem nulo para um valor
+inválido, e a propriedade fica sem valor \cite{neo4j_loadcsv}. Em todos os casos, o erro
+aparece durante a carga, quando outros SGBDs já podem ter sido gravados, ou nem aparece. A
+Polyglot Import CSV encontra esses erros na leitura de validação e não grava nada.
+
+A ferramenta, por sua vez, paga por essas garantias com as leituras de inferência e de
+validação, cerca de um quinto do tempo da importação (QP4), e com a gravação feita pelos
+\textit{drivers}, com inserções em lote, e não pelos caminhos de carga em massa, como o
+\texttt{COPY} do PostgreSQL. A medição do tempo dos roteiros nativos, sob o protocolo deste capítulo, não foi feita e fica
+entre os trabalhos futuros.
+
+\section{Discussão}
 \label{sec:discussao-avaliacao}
 
-Os resultados respondem às questões de pesquisa. A escrita nos bancos é a fase dominante de
-uma importação (QP1): $80\%$ do tempo em \num{262144} linhas no modo multifonte, com vazão
-que varia por uma ordem de grandeza entre SGBDs. Essa dispersão reflete a quantidade de dados
-que cada SGBD recebe e a forma de gravação do seu modelo de dados: o Redis, orientado a
-inserções simples de pares chave-valor, lidera; o Neo4j, que grava nós e arestas com
-\texttt{MERGE} e verificação de unicidade, e o Cassandra, que recebe todos os eventos, ficam
-atrás. A lentidão do Cassandra reflete também, ao menos em parte, o ambiente limitado em que
-ele roda: um único nó, sem replicação, com \textit{heap} de 1~GB
-(seção~\ref{sec:config-experimental}). Trata-se de uma manifestação, na etapa de importação,
-das mesmas diferenças de paradigma que a literatura observa na etapa de consulta
-\cite{muniswamaiah2023comparison, vanlanduyt2023comparative}.
+A escrita nos bancos domina a importação (QP1), com $80\%$ do tempo em \num{262144} linhas no
+multifonte e uma vazão que varia por uma ordem de grandeza entre os SGBDs. Essa variação
+reflete a quantidade de dados que cada SGBD recebe e a forma de gravação do seu modelo: o
+Redis, com inserções simples de pares chave-valor, é o mais rápido; o Neo4j, que grava nós e
+arestas com \texttt{MERGE} e verificação de unicidade, e o Cassandra, que recebe todos os
+eventos, ficam atrás. É, na importação, a mesma diferença entre paradigmas que a literatura
+observa nas consultas \cite{muniswamaiah2023comparison, vanlanduyt2023comparative}. A
+lentidão do Cassandra vem também do ambiente: um único nó, com \textit{heap} de 1~GB.
 
-No modo combinado, a importação leva $7\%$ mais tempo que no multifonte: o arquivo é maior,
-com $44\%$ de células vazias, e, na gravação, cada SGBD relê o arquivo inteiro; o multifonte
-tem ainda vantagens de organização (QP2). A ferramenta \textbf{escala linearmente} com o
-volume de dados nos volumes medidos (QP3): a partir de \num{16384} linhas, o tempo por linha
-fica estável, e o expoente do crescimento é próximo de 1 nos dois modos.
-O pico de memória acompanha o bloco de leitura: cresce menos que o volume enquanto o bloco
-lê a maior fonte inteira e é contido quando a memória livre limita o bloco, chegando a
-$253{,}8$~MB no multifonte em \num{262144} linhas. A validação prévia dos dados custa entre
-$18\%$ e $23\%$ do tempo da importação (QP4). Ler a maior fonte de uma só vez é o que torna a importação mais rápida, e
-o tamanho do lote não tem efeito mensurável; daí sai a escolha automática dos dois tamanhos
-(QP5), cujo modelo de pico se mostrou conservador demais no modo combinado.
+O modo combinado leva $7\%$ mais tempo que o multifonte, por ter um arquivo maior, com $44\%$
+de células vazias, relido inteiro por cada SGBD, e o multifonte é mais fácil de organizar
+(QP2). O tempo cresce linearmente com o volume nos volumes medidos (QP3), e o pico de memória
+acompanha o bloco de leitura, chegando a $253{,}8$~MB no multifonte em \num{262144} linhas. A
+validação prévia custa entre $18\%$ e $23\%$ do tempo (QP4). Ler a maior fonte de uma vez é o
+que mais acelera a importação, e o tamanho do lote não tem efeito mensurável; a escolha
+automática sai daí, com um modelo de pico conservador demais no modo combinado (QP5). Diante
+dos importadores nativos, a ferramenta troca parte do tempo pela validação prévia, pela
+simulação e por uma descrição única da carga.
 
 \subsection{Ameaças à Validade}
 \label{sec:ameacas-validade}
 
-Os resultados devem ser lidos à luz de algumas limitações. Quanto à \textbf{validade de
-construção}, tempo e memória vêm de campanhas separadas, pelo motivo explicado na
-seção~\ref{sec:protocolo-medicao}: o registro de alocações, necessário para medir a memória,
-deixa a importação mais lenta e distorce as fases umas em relação às outras, de modo que os
-tempos só são confiáveis em execuções sem ele. A contrapartida é que tempo e pico de uma
-mesma célula vêm de execuções diferentes, embora de carga idêntica e com o mesmo bloco. Os
-arquivos de resultado guardam apenas a mediana de cada célula, de modo que a variação entre
-as três repetições não pode ser reportada; na campanha exploratória, a mesma célula variou
-de $3{,}5\%$ a $24\%$ entre passadas (seção~\ref{sec:res-bloco}), e diferenças dessa ordem
-entre células não devem ser lidas como efeito. Além disso, o computador trabalhou com pouca
-memória livre (922~MB com os contêineres no ar), e a campanha de tempo não correu de uma só
-vez: foi pausada pelo autor depois de 11 das 36 execuções, quase toda a primeira passada, e
-retomada cerca de sete horas depois, com o Docker reiniciado, sem repetir as execuções já
-medidas. As medianas de tempo misturam, portanto, execuções de antes e de depois da
-reinicialização. Os blocos não mudaram: foram escolhidos uma vez, antes da pausa. Por
-depender da memória livre no momento, a escolha do bloco, e com ela o tempo e o pico dos
-volumes maiores, seria outra em um computador com mais memória livre.
+Tempo e pico de uma mesma célula vêm de execuções diferentes, embora com carga idêntica e o
+mesmo bloco, porque o registro de alocações distorce os tempos. Os arquivos de resultado
+guardam só a mediana de cada célula, de modo que a variação entre as três repetições não pode
+ser reportada; na campanha exploratória, a mesma célula variou de $3{,}5\%$ a $24\%$ entre
+passadas, e diferenças dessa ordem não devem ser lidas como efeito. A campanha de tempo foi
+pausada depois de 11 das 36 execuções e retomada cerca de sete horas depois, com o Docker
+reiniciado, de modo que as medianas misturam execuções de antes e de depois da pausa; os
+blocos, escolhidos antes da pausa, não mudaram. Como a escolha do bloco depende da memória
+livre, o tempo e o pico dos volumes maiores seriam outros em um computador com mais memória.
 
-Quanto à \textbf{validade externa}, todos os experimentos correram em um único computador,
-sob Windows, com os cinco SGBDs em contêineres partilhando 8~GB de memória física. Esse
-ambiente não representa uma implantação de produção, com bancos dedicados e ajustados. O
-caso mais sensível é o do Cassandra, cujo \textit{throughput} de escrita reflete um nó único
-com \textit{heap} de 1~GB em uma máquina virtual apertada --- uma restrição de
-\textbf{ambiente}, não uma propriedade intrínseca do SGBD; um Cassandra provisionado
-adequadamente reduziria substancialmente a sua parcela na fase de escrita. Quanto à
-\textbf{validade interna}, o gerador determinístico e a limpeza dos bancos antes de cada
-execução isolam o efeito medido, mas o volume avaliado (até \num{262144} linhas) é moderado,
-e não se explorou o efeito de \textit{caches} quentes nem de execuções concorrentes.
-Aprofundar o caminho de escrita do Cassandra e estender o estudo a volumes maiores figuram
-entre as atividades futuras (seção~\ref{sec:futuros}).
+Todos os experimentos correram em um único computador, com os cinco SGBDs em contêineres
+partilhando 8~GB de memória, o que não representa uma implantação de produção. O caso mais
+sensível é o do Cassandra, cuja vazão reflete um nó único com pouca memória; um Cassandra
+dimensionado adequadamente reduziria a sua parcela na escrita. Os volumes avaliados, até
+\num{262144} linhas, são moderados, os dados são sintéticos, e não se exploraram
+\textit{caches} quentes nem execuções concorrentes. A comparação com os importadores nativos
+é qualitativa.

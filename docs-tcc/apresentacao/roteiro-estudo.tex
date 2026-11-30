@@ -73,16 +73,16 @@
     \item \textbf{O que dizer:} a explicação que saiu do slide, em linguagem falada, e a frase
           de passagem para o próximo;
     \item \textbf{Não esquecer:} os pontos que não podem faltar;
-    \item \textbf{Se perguntarem:} a carta na manga (B1 a B13) que responde à pergunta
+    \item \textbf{Se perguntarem:} a carta na manga (B1 a B14) que responde à pergunta
           provável.
   \end{itemize}
-  \textbf{Orçamento.} 20 slides de conteúdo em 14 min 15 s, mais 30 s de abertura: 14 min 45 s,
+  \textbf{Orçamento.} 18 slides de conteúdo em 13 min 45 s, mais 30 s de abertura: 14 min 15 s,
   dentro da janela de 15 minutos (teto de 20).
   \begin{center}
     \begin{tabular}{lrr}
       \textbf{Bloco} & \textbf{Slides} & \textbf{Tempo} \\
       1 Contexto e trabalhos relacionados & 4 & 2:15 \\
-      2 A ferramenta (Cap.~4) & 9 & 6:15 \\
+      2 A ferramenta (Cap.~4) & 7 & 5:45 \\
       3 Avaliação de desempenho (Cap.~5) & 4 & 4:00 \\
       4 Conclusão & 3 & 1:45 \\
     \end{tabular}
@@ -165,7 +165,7 @@ paradigmas, com mapeamento declarativo validado por JSON Schema e uma revisão s
   \item Ler só a última linha e as três colunas da direita; não percorrer a tabela inteira.
 \end{naoesquecer}
 \seperguntarem{``O que o trabalho resolve e o que fica em aberto?'' $\rightarrow$ \textbf{B3}.
-Referências citadas $\rightarrow$ \textbf{B13}.}
+Referências citadas $\rightarrow$ \textbf{B14}.}
 
 \slideroteiro{visao}{3}{40}{Visão geral}
 \oquedizer
@@ -218,32 +218,23 @@ um mapeamento declarativo validado.
   \item O diferencial em relação ao Capítulo~3.
 \end{naoesquecer}
 
-\slideroteiro{validacao}{2}{30}{Validação prévia: etapas 1 e 2}
+\slideroteiro{validacao}{2}{65}{Validação prévia em três etapas}
 \oquedizer
 A validação prévia tem três etapas, todas antes de gravar. As duas primeiras conferem os
 arquivos de configuração, sem abrir nenhum CSV. A etapa 1 é o JSON Schema que acabei de
-mostrar: a estrutura e os tipos de cada arquivo. Uma falha em qualquer etapa encerra a execução,
-e nada é gravado.
+mostrar: a estrutura e os tipos de cada arquivo. A etapa 2 confere a consistência entre os dois
+arquivos: todo SGBD do arquivo de importação está no de conexão? Resta ao menos um destino? Uma
+falha em qualquer etapa encerra a execução, e nada é gravado.
 
-\avanca{} A etapa 2 confere a consistência entre os dois arquivos: todo SGBD do arquivo de
-importação está no de conexão? Resta ao menos um destino?
-
-\begin{naoesquecer}
-  \item As etapas 1 e 2 olham só os arquivos de configuração.
-  \item ``Nada é gravado'' vale para qualquer etapa.
-\end{naoesquecer}
-
-\slideroteiro{validacao3}{2}{35}{Validação prévia: etapa 3 e gravação}
-\oquedizer
-A etapa 3 confere o mapeamento contra os próprios CSVs, em duas partes: a 3.1, os cabeçalhos,
-isto é, se as colunas, os filtros e os relacionamentos citados existem; e a 3.2, os dados:
-todas as linhas, preparadas como seriam na gravação, mas sem gravar. Uma falha aqui também
-encerra a execução sem gravar nada.
-
-\avanca{} Só depois das três etapas a ferramenta grava nos SGBDs.
+\avanca{} A etapa 3 confere o mapeamento contra os próprios CSVs, em duas partes: a 3.1, os
+cabeçalhos, isto é, se as colunas, os filtros e os relacionamentos citados existem; e a 3.2, os
+dados: todas as linhas, preparadas como seriam na gravação, mas sem gravar. Só depois das três
+etapas a ferramenta grava nos SGBDs.
 
 \begin{naoesquecer}
+  \item As etapas 1 e 2 olham só os arquivos de configuração; a 3, os CSVs.
   \item 3.1 são os cabeçalhos; 3.2, os dados. As duas reaparecem no fluxo, nos passos 2 e 5.
+  \item ``Nada é gravado'' vale para qualquer etapa.
 \end{naoesquecer}
 \seperguntarem{``E se um SGBD cair no meio da gravação?'' $\rightarrow$ \textbf{B5} (a
 ferramenta não desfaz uma carga parcial; é uma limitação). ``Como o tipo é decidido?''
@@ -290,21 +281,6 @@ uma aresta \texttt{PURCHASED}.
   \item Um mesmo cenário em cinco modelos de dados.
 \end{naoesquecer}
 
-\slideroteiro{escrita}{1}{30}{Escrita em lote e leitura em blocos}
-\oquedizer
-Duas decisões de projeto explicam o desempenho. A \textbf{escrita em lote} converte uma coluna
-inteira de uma vez e grava muitos registros por comando: ficou 9,3 vezes mais rápida que gravar
-linha a linha. A \textbf{leitura em blocos} lê cada arquivo aos pedaços: o pico de memória ficou
-12,5 vezes menor que materializar a fonte inteira, isto é, carregá-la toda na memória, com 10\%
-a mais de tempo.
-
-\begin{naoesquecer}
-  \item Os ganhos foram medidos com uma versão anterior da ferramenta e só justificam as
-        decisões; o Capítulo~5 mede a versão final.
-  \item Se pedirem os números: 14,54 contra 135,74~s em dez mil linhas, no modo multifonte;
-        pico de 75,9 contra 950,7~MB em cem mil linhas.
-\end{naoesquecer}
-
 \slideroteiro{gui}{2}{45}{Interface gráfica}
 \oquedizer
 Por fim, a interface gráfica. Cada campo do formulário (os arquivos de configuração, as opções e
@@ -342,7 +318,7 @@ com Windows~11 e 8~GB, e os cinco SGBDs em Docker.
   \item Duas campanhas: tempo sem o registro de memória; memória com ele.
   \item Bloco e lote são os que a ferramenta escolhe sozinha.
 \end{naoesquecer}
-\seperguntarem{``Quanto isso vale fora deste computador?'' $\rightarrow$ \textbf{B12} (ameaças
+\seperguntarem{``Quanto isso vale fora deste computador?'' $\rightarrow$ \textbf{B13} (ameaças
 à validade).}
 
 \slideroteiro{fases}{2}{50}{Escrita domina; validação prévia custa 1/5}
@@ -360,9 +336,9 @@ um erro nos dados ser barrado antes de qualquer gravação.
   \item Escrita: 79,8\% do tempo; o Cassandra, 54,9\% da importação.
   \item Vazão, se pedirem: o Redis grava \num{9310} linhas por segundo; o Cassandra, 969.
 \end{naoesquecer}
-\seperguntarem{``Qual a vazão de cada SGBD?'' $\rightarrow$ \textbf{B9}. ``Por que o Cassandra
-é tão lento?'' $\rightarrow$ \textbf{B8}. ``Quanto custa a validação em cada volume?''
-$\rightarrow$ \textbf{B11}.}
+\seperguntarem{``Qual a vazão de cada SGBD?'' $\rightarrow$ \textbf{B10}. ``Por que o Cassandra
+é tão lento?'' $\rightarrow$ \textbf{B9}. ``Quanto custa a validação em cada volume?''
+$\rightarrow$ \textbf{B12}.}
 
 \slideroteiro{escala}{1}{55}{Tempo linear: a ferramenta é escalável (QP3)}
 \oquedizer
@@ -377,9 +353,9 @@ de 1. A ferramenta é escalável nos volumes medidos.
   \item Falar devagar: é a conclusão principal da avaliação.
   \item ``Escalável nos volumes medidos'': até \num{262144} linhas, não além.
 \end{naoesquecer}
-\seperguntarem{``Quanto isso vale fora deste computador?'' $\rightarrow$ \textbf{B12}.}
+\seperguntarem{``Quanto isso vale fora deste computador?'' $\rightarrow$ \textbf{B13}.}
 
-\slideroteiro{modos}{2}{80}{Multifonte mais organizado; bloco automático}
+\slideroteiro{modos}{2}{70}{Multifonte mais organizado; bloco automático}
 \oquedizer
 Por fim, os modos e o bloco. QP2: o combinado leva 7\% mais tempo. O arquivo combinado é 20\%
 maior por causa das células vazias: todos os tipos de evento dividem um cabeçalho só, de 39
@@ -392,17 +368,17 @@ do seu conjunto de dados, pode vir de um sistema diferente e ser trocado sozinho
 \avanca{} QP5: numa campanha exploratória com \num{131072} linhas, ler a maior fonte inteira
 num bloco só foi o mais rápido; um bloco maior só ocupa memória, e o lote não teve efeito
 mensurável. Daí a escolha automática: o lote fica em 2048 linhas, nos dois modos, e o bloco é o
-que lê a maior fonte inteira, limitado pela memória livre. E aqui está a ligação com a QP2: como
-o arquivo combinado é maior, sobra menos memória para o bloco, 38 contra 63~MB. Por isso o pico
-do combinado é menor, 141,9 contra 253,8~MB: o mérito é do bloco, não do modo.
+que lê a maior fonte inteira, limitado pela memória livre.
 
 \begin{naoesquecer}
   \item Combinado: +7\% de tempo, por causa das células vazias; organização é a vantagem do
         multifonte.
-  \item O pico menor do combinado vem do bloco menor, não do modo.
 \end{naoesquecer}
-\seperguntarem{Tabela do combinado $\rightarrow$ \textbf{B10}. Tempos de cada bloco
-$\rightarrow$ \textbf{B11}. ``Como o bloco é escolhido?'' $\rightarrow$ \textbf{B7}.}
+\seperguntarem{Tabela do combinado $\rightarrow$ \textbf{B11}. Tempos de cada bloco
+$\rightarrow$ \textbf{B12}. ``Como o bloco é escolhido?'' $\rightarrow$ \textbf{B8}.
+``Por que o pico do combinado é menor?'' Como o arquivo combinado é maior, sobra menos
+memória livre para o bloco: 38 contra 63~MB. O pico acompanha o bloco (141,9 contra
+253,8~MB): o mérito é do bloco, não do modo.}
 
 \slideroteiro{contribuicoes}{5}{45}{Contribuições}
 \oquedizer
@@ -423,22 +399,24 @@ diferentes.
 
 \slideroteiro{limitacoes}{2}{45}{Limitações e trabalhos futuros}
 \oquedizer
-As limitações. O ambiente: um computador só, com os cinco SGBDs em contêineres, o que pesa
-sobretudo na escrita do Cassandra. Não há atomicidade entre SGBDs: se a gravação falhar no
-meio, fica uma carga parcial, que a ferramenta não desfaz. A escolha automática do bloco é
-conservadora demais no modo combinado. E os \num{2155} testes cobrem 95\% do código, mas a
-maioria é unitária.
+As limitações. A GUI é um \textit{wrapper}: apenas monta, valida e executa o comando; os
+arquivos de configuração continuam a ser editados fora dela. O ambiente: um computador só, com
+os cinco SGBDs em contêineres, o que pesa sobretudo na escrita do Cassandra. Não há
+atomicidade entre SGBDs: se a gravação falhar no meio, fica uma carga parcial, que a
+ferramenta não desfaz. E a escolha automática do bloco é conservadora demais no modo
+combinado.
 
 \avanca{} Como trabalhos futuros: editar a configuração na própria GUI, com validação durante a
-digitação; avaliar com milhões de linhas e SGBDs dedicados; aceitar outras entradas, como TSV e
-planilhas Excel; e novos destinos no mesmo núcleo de importação, como um motor de busca.
+digitação; avaliar com milhões de linhas e SGBDs dedicados, e ajustar o modelo de pico ao modo
+combinado; aceitar outras entradas, como TSV e planilhas Excel; e novos destinos no mesmo
+núcleo de importação, como um motor de busca.
 
 \begin{naoesquecer}
   \item O Elasticsearch é só um exemplo de novo destino; não existe no código.
   \item A falta de atomicidade é a limitação que a banca mais provavelmente vai explorar.
 \end{naoesquecer}
 \seperguntarem{``E se um SGBD cair no meio?'' $\rightarrow$ \textbf{B5}. Validade dos
-resultados $\rightarrow$ \textbf{B12}.}
+resultados $\rightarrow$ \textbf{B13}.}
 
 \slideroteiro{livre}{1}{15}{A ferramenta é livre}
 \oquedizer
@@ -455,14 +433,14 @@ instalar o Python. O QR code leva ao repositório.
 Obrigado. Fico à disposição para as perguntas.
 
 \begin{naoesquecer}
-  \item As cartas B1 a B13 vêm depois deste slide; o anexo deste roteiro diz a pergunta que
+  \item As cartas B1 a B14 vêm depois deste slide; o anexo deste roteiro diz a pergunta que
         cada uma responde.
 \end{naoesquecer}
 
 \clearpage
 \section*{\color{ufscazul}Anexo: cartas na manga}
 Cada carta responde a uma pergunta provável da banca. Elas vêm depois do fechamento, com
-numeração própria (B1 a B13), na ordem em que a teoria de cada uma aparece no relatório.
+numeração própria (B1 a B14), na ordem em que a teoria de cada uma aparece no relatório.
 
 \begin{description}[style=nextline, leftmargin=1.2cm]
   \item[B1 Por que configurar à mão?] Por que o mapeamento é escrito em JSON, e não inferido?
@@ -476,16 +454,20 @@ numeração própria (B1 a B13), na ordem em que a teoria de cada uma aparece no
     (§4.3)
   \item[B6 Exemplo de execução] Como fica uma execução (simulação com \texttt{-{}-dry-run}),
     com as contagens por entidade? (§4.3.4)
-  \item[B7 Escolha automática do bloco] Como a ferramenta escolhe o tamanho do bloco?
+  \item[B7 Escrita em lote e leitura em blocos] Por que gravar em lote e ler em blocos?
+    Ganhos medidos com uma versão anterior: 14,54 contra 135,74~s em dez mil linhas, no modo
+    multifonte; pico de 75,9 contra 950,7~MB em cem mil linhas, com 10\% a mais de tempo.
+    O Capítulo~5 mede só a versão final. (§4.5.1)
+  \item[B8 Escolha automática do bloco] Como a ferramenta escolhe o tamanho do bloco?
     (§4.5.2)
-  \item[B8 Cassandra e o ambiente] Por que o Cassandra é o mais lento? (§5.2)
-  \item[B9 Onde está o tempo, em detalhe] Qual a vazão de cada SGBD? (§5.3.1)
-  \item[B10 Multifonte \texorpdfstring{$\times$}{x} combinado, em detalhe] Quais os números
+  \item[B9 Cassandra e o ambiente] Por que o Cassandra é o mais lento? (§5.2)
+  \item[B10 Onde está o tempo, em detalhe] Qual a vazão de cada SGBD? (§5.3.1)
+  \item[B11 Multifonte \texorpdfstring{$\times$}{x} combinado, em detalhe] Quais os números
     da comparação entre os modos? (§5.3.2)
-  \item[B11 Validação prévia e bloco de leitura, em detalhe] Quanto custa a validação em
+  \item[B12 Validação prévia e bloco de leitura, em detalhe] Quanto custa a validação em
     cada volume, e quanto tempo cada bloco levou? (§5.3.4 e §5.3.5)
-  \item[B12 Ameaças à validade] Quanto os resultados valem fora deste ambiente? (§5.4.1)
-  \item[B13 Referências] Quais obras os slides citam?
+  \item[B13 Ameaças à validade] Quanto os resultados valem fora deste ambiente? (§5.4.1)
+  \item[B14 Referências] Quais obras os slides citam?
 \end{description}
 
 \end{document}

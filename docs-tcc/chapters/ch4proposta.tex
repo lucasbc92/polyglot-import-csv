@@ -1,140 +1,265 @@
-\chapter{A Ferramenta PolyglotImportCSV}
+\chapter{A Ferramenta Polyglot Import CSV}
+\label{cap:proposta}
 
-\section{Visão Geral}
+Este capítulo descreve a Polyglot Import CSV. A Seção~\ref{sec:visao-geral} dá uma visão
+geral: o que a ferramenta recebe e produz, como o usuário a utiliza e como ela foi
+construída. A Seção~\ref{sec:config-format} detalha os dois arquivos de configuração e as
+etapas de validação; a Seção~\ref{sec:algoritmo}, o fluxo de execução, acompanhado no
+cenário exemplo; a Seção~\ref{sec:observabilidade}, o relato da execução e as métricas; a
+Seção~\ref{sec:execucao-estrategias}, a escrita em lote e a leitura em blocos; a
+Seção~\ref{sec:novos-sgbds}, o que é preciso para acrescentar um SGBD; e a
+Seção~\ref{sec:interface-grafica}, a interface gráfica.
+
+\section{Visão Geral da Solução}
 \label{sec:visao-geral}
 
-A ferramenta \textbf{PolyglotImportCSV} (pacote Python \texttt{polyglot-import-csv})
-importa dados em formato CSV para vários SGBDs em uma única execução. Conforme ilustra
-a Figura~\ref{fig:overview}, a ferramenta recebe como entrada os \textbf{arquivos de
-dados} (um ou mais CSV) e \textbf{dois arquivos de configuração} em formato JSON --- o
-arquivo de \textbf{importação}, que declara quais CSVs alimentam a carga e mapeia as
-suas colunas para as entidades e relacionamentos desejados em cada SGBD, e o arquivo de
-\textbf{conexão}, que declara quais SGBDs estão disponíveis e como alcançá-los.
-
-O processamento é disparado por um comando de linha de comando (CLI), que primeiro
-\textbf{valida} as entradas --- cada arquivo de configuração é conferido contra um
-\textbf{JSON Schema} embutido e, em seguida, contra os cabeçalhos e os dados dos próprios
-CSVs --- e só então grava os dados. A \textbf{saída} são os dados persistidos em cada SGBD
-destino presente na configuração, dentre os suportados: PostgreSQL, MongoDB, Cassandra,
-Redis e Neo4j.
-A ferramenta é um projeto de código aberto, hospedado no GitHub sob o nome
-\texttt{polyglot-import-csv}\footnote{Disponível em
-\url{https://github.com/lucasbc92/polyglot-import-csv}. Executáveis para Windows e Linux,
-que dispensam a instalação do Python, estão disponíveis na página de \textit{releases} do
-projeto.}; todos os caminhos de arquivo
-citados neste trabalho, como \texttt{data/\allowbreak ecommerce/} ou
-\texttt{docker-compose.yml}, são relativos à raiz desse repositório.
+A Polyglot Import CSV importa dados de arquivos CSV para vários SGBDs em uma única execução.
+Como mostra a Figura~\ref{fig:overview}, ela recebe os arquivos de dados e dois arquivos de
+configuração em JSON: o arquivo de importação, que declara quais CSVs são lidos e o que cada
+SGBD recebe, e o arquivo de conexão, que diz como alcançar cada SGBD. A ferramenta valida as
+entradas e grava os dados nos SGBDs que o arquivo de importação cita, entre os suportados:
+PostgreSQL, MongoDB, Cassandra, Redis e Neo4j.
 
 \begin{figure}[H]
   \centering
-  \includegraphics[width=9cm]{images/figure7-overview}
-  \caption{Visão geral da ferramenta: entradas, processamento e saídas.}
+  \begin{tikzpicture}[
+      font=\figfonte,
+      execute at begin node={\hyphenpenalty=10000},
+      entrada/.style={draw=gray!70, fill=gray!6, align=center, text width=3.7cm,
+        minimum height=1.3cm},
+      ferramenta/.style={draw=blue!70, fill=blue!8, align=center, text width=2.5cm,
+        minimum height=2.6cm},
+      sgbd/.style={draw=green!50!black, fill=green!6, align=left, text width=6.2cm,
+        minimum height=1.0cm, inner sep=3pt},
+      seta/.style={-{Stealth[length=2mm]}, gray!60!black}]
+    \node[ferramenta] (p) {Polyglot Import CSV\\[4pt]\figsub{valida e grava}};
+    \node[entrada, left=0.8cm of p] (con) {\texttt{dbms\_config.json}\\\figsub{como
+      conectar a cada SGBD}};
+    \node[entrada, above=0.3cm of con] (imp) {\texttt{import\_config.json}\\\figsub{o
+      que cada SGBD recebe}};
+    \node[entrada, below=0.3cm of con] (csv) {arquivos CSV\\\figsub{um por tipo de
+      dado ou um combinado}};
+    \node[sgbd, right=0.8cm of p] (cas) {Cassandra (colunar): tabela
+      \texttt{user\_activity\_log}};
+    \node[sgbd, above=0.2cm of cas] (mon) {MongoDB (documentos): coleções
+      \texttt{product\_catalog} e \texttt{orders\_state\_*}};
+    \node[sgbd, above=0.2cm of mon] (pg) {PostgreSQL (relacional): tabelas
+      \texttt{categories}, \texttt{products}, \texttt{inventory} e \texttt{orders}};
+    \node[sgbd, below=0.2cm of cas] (red) {Redis (chave-valor): chaves de
+      \texttt{shopping\_cart} e \texttt{user\_session}};
+    \node[sgbd, below=0.2cm of red] (neo) {Neo4j (grafo): nós \texttt{User} e
+      \texttt{Product}, arestas \texttt{PURCHASED}};
+    \foreach \n in {imp,con,csv} \draw[seta] (\n.east) -- (p.west);
+    \foreach \n in {pg,mon,cas,red,neo} \draw[seta] (p.east) -- (\n.west);
+  \end{tikzpicture}
+  \caption{Entradas e saídas da ferramenta no cenário exemplo: cada SGBD recebe apenas as
+  entidades declaradas no seu bloco do arquivo de importação.}
   \label{fig:overview}
   \par\vspace{4pt}
   {\footnotesize Fonte: Elaborado pelo autor (2026).}
 \end{figure}
 
-O formato completo dos dois arquivos de configuração é detalhado na
-seção~\ref{sec:config-format}; as etapas de validação realizadas antes de gravar, na
-seção~\ref{sec:validacao}; o fluxo de execução da importação, na
-seção~\ref{sec:algoritmo}; a camada de observabilidade e métricas, na
-seção~\ref{sec:observabilidade}; e a interface gráfica, na
-seção~\ref{sec:interface-grafica}. O comando principal da CLI é o seguinte:
+A ferramenta não replica os dados em todos os SGBDs. Cada SGBD recebe só as entidades do seu
+bloco no arquivo de importação, com as colunas e as linhas que elas selecionam, e um SGBD sem
+bloco não recebe nada. Uma mesma linha do CSV pode alimentar mais de um SGBD quando mais de um
+bloco a usa: no cenário exemplo, uma linha de estoque vira linha de tabela no PostgreSQL,
+documento no MongoDB, evento no Cassandra e nó no Neo4j, mas não chega ao Redis, cujas
+entidades leem outras fontes (Seção~\ref{sec:importacao-sgbds}). Essa redundância é decidida
+pelo usuário, no projeto poliglota.
+
+\subsection{As Etapas da Importação}
+\label{sec:etapas}
+
+A Figura~\ref{fig:pipeline} abre a caixa central da Figura~\ref{fig:overview}: mostra as
+cinco etapas por que os dados passam dentro da ferramenta e o que cada uma produz. As quatro
+primeiras só leem e conferem; apenas a quinta grava nos SGBDs.
+
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[
+      font=\figfonte,
+      execute at begin node={\hyphenpenalty=10000},
+      etapa/.style={draw=blue!70, fill=blue!8, align=left, text width=6.6cm,
+        inner sep=4pt, minimum height=1.25cm},
+      produto/.style={draw=gray!70, fill=gray!6, align=left, text width=3.4cm,
+        inner sep=3pt},
+      entrada/.style={draw=gray!70, fill=gray!6, align=center, text width=2.5cm,
+        inner sep=3pt},
+      seta/.style={-{Stealth[length=2mm]}, gray!60!black}]
+    \node[etapa] (e1) {1. Validar os dois arquivos de configuração e reuni-los em um
+      plano\\\figsub{etapas 1 e 2 de validação}};
+    \node[etapa, below=0.35cm of e1] (e2) {2. Conferir os cabeçalhos dos CSVs contra o
+      plano\\\figsub{etapa 3 de validação, primeira parte}};
+    \node[etapa, below=0.35cm of e2] (e3) {3. Ler cada CSV inteiro, em blocos, e inferir o
+      tipo de cada coluna};
+    \node[etapa, below=0.35cm of e3] (e4) {4. Reler os CSVs e passar cada linha pelo
+      caminho da gravação, sem gravar\\\figsub{etapa 3 de validação, segunda parte}};
+    \node[etapa, below=0.35cm of e4, draw=green!50!black, fill=green!6] (e5) {5. Para cada
+      SGBD de destino:\\
+      \figsub{reler, em blocos, as fontes que ele usa;}\\
+      \figsub{selecionar e dividir as linhas (filtros e \texttt{each});}\\
+      \figsub{converter os valores aos tipos da etapa 3;}\\
+      \figsub{montar os registros do modelo de destino;}\\
+      \figsub{gravar em lotes (no Neo4j, nós e depois arestas)}};
+    \node[draw=blue!70, dashed, inner sep=6pt, fit=(e1)(e5),
+      label={[font=\figfonte]above:Polyglot Import CSV}] (caixa) {};
+    \node[produto, right=0.9cm of e1] (p1) {plano: entidades, fontes e SGBDs de destino};
+    \node[produto, right=0.9cm of e2] (p2) {colunas, chaves e referências conferidas};
+    \node[produto, right=0.9cm of e3] (p3) {tipo de cada coluna};
+    \node[produto, right=0.9cm of e4] (p4) {problemas, com arquivo, linha e valor; com
+      algum, nada é gravado};
+    \node[produto, right=0.9cm of e5, draw=green!50!black, fill=green!6] (p5) {tabelas,
+      documentos, pares chave-valor, nós e arestas nos SGBDs};
+    \foreach \i in {1,...,5} \draw[seta] (e\i.east) -- (p\i.west);
+    \foreach \i/\j in {1/2,2/3,3/4,4/5} \draw[seta] (e\i) -- (e\j);
+    \node[entrada, left=0.9cm of e1] (cfg) {\texttt{import\_config}\\\texttt{dbms\_config}};
+    \node[entrada, left=0.9cm of e3] (csv) {arquivos CSV};
+    \draw[seta] (cfg) -- (e1);
+    \draw[seta] (csv.north) |- (e2.west);
+    \draw[seta] (csv) -- (e3);
+    \draw[seta] (csv.south) |- (e4.west);
+    \draw[seta] (csv.south) |- (e5.west);
+  \end{tikzpicture}
+  \caption{As cinco etapas da importação e o que cada uma produz.}
+  \label{fig:pipeline}
+  \par\vspace{4pt}
+  {\footnotesize Fonte: Elaborado pelo autor (2026).}
+\end{figure}
+
+Na primeira etapa, os dois arquivos de configuração são conferidos, cada um contra o seu
+JSON Schema e um contra o outro, e reunidos em um plano de importação, que diz que entidades
+cada SGBD recebe e de que fonte cada uma lê. Na segunda, a ferramenta lê só a primeira linha
+de cada CSV e confere se as colunas que o plano cita existem e se as chaves e as referências
+entre entidades são coerentes (Seção~\ref{sec:validacao}). Na terceira, percorre cada
+arquivo inteiro, em blocos, e decide o tipo de cada coluna contando quantos valores se
+encaixam em cada tipo (Seção~\ref{sec:tipos}).
+
+Na quarta etapa, a ferramenta percorre os arquivos de novo e passa cada linha pelas mesmas
+transformações da gravação e confere o resultado sem gravá-lo: valores que não
+convertem para o tipo da coluna, chaves vazias e referências a chaves que não existem. Basta
+um problema para a execução terminar sem gravar nada em nenhum SGBD, e a simulação
+(\texttt{-{}-dry-run}) termina aqui, com as contagens.
+
+Na quinta etapa, a gravação trata um SGBD de cada vez. Para cada um, a ferramenta relê, em
+blocos, só as fontes que as suas entidades usam. Em cada bloco, seleciona as linhas pelos
+filtros, divide as entidades quando o arquivo de importação pede, converte os valores aos
+tipos fixados na terceira etapa e monta, para cada linha, a estrutura do modelo de destino:
+uma tupla, um documento, um par chave-valor ou um nó. Os registros acumulam-se em lotes, e
+cada lote é gravado de uma vez (Seção~\ref{sec:execucao-estrategias}). No Neo4j, as arestas
+só são criadas depois de todos os nós, com uma nova leitura das fontes que as alimentam
+(Seção~\ref{sec:modelos-execucao}). A Figura~\ref{fig:import-algorithm}, na
+Seção~\ref{sec:algoritmo}, mostra os mesmos passos como fluxo de controle, com a verificação
+dos SGBDs e as saídas de erro e da simulação.
+
+\subsection{Como a Ferramenta é Usada}
+\label{sec:uso}
+
+A Figura~\ref{fig:uso} mostra os passos de quem usa a ferramenta. O primeiro acontece fora
+dela: o projeto poliglota, em que se decide que dados vão para cada SGBD e em que estrutura,
+conforme a forma como serão consultados (Capítulo~\ref{cap:fundamentacao}). A ferramenta não
+toma essa decisão; ela executa o projeto.
+
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[
+      font=\figfonte,
+      execute at begin node={\hyphenpenalty=10000},
+      passo/.style={draw=gray!70, fill=gray!6, align=center, text width=2.45cm,
+        minimum height=1.7cm},
+      seta/.style={-{Stealth[length=2mm]}, gray!60!black}]
+    \node[passo] (a) {1. Projeto poliglota\\[3pt]\figsub{que dado vai para cada SGBD}};
+    \node[passo, right=0.35cm of a] (b) {2. Arquivo de importação\\[3pt]\figsub{escrito
+      pelo usuário}};
+    \node[passo, right=0.35cm of b] (c) {3. Arquivo de conexão\\[3pt]\figsub{endereços dos
+      SGBDs}};
+    \node[passo, right=0.35cm of c] (d) {4. Simulação\\[3pt]\figsub{\texttt{-{}-dry-run},
+      sem gravar}};
+    \node[passo, right=0.35cm of d, draw=green!50!black, fill=green!6] (e) {5. Importação\\[3pt]\figsub{grava nos SGBDs}};
+    \draw[seta] (a) -- (b); \draw[seta] (b) -- (c); \draw[seta] (c) -- (d);
+    \draw[seta] (d) -- (e);
+    \draw[seta] (d.south) -- ++(0,-0.5) -| node[pos=0.25, below] {\figsub{problema
+      apontado: corrigir a configuração ou os dados}} (b.south);
+  \end{tikzpicture}
+  \caption{Passos de uso da ferramenta.}
+  \label{fig:uso}
+  \par\vspace{4pt}
+  {\footnotesize Fonte: Elaborado pelo autor (2026).}
+\end{figure}
+
+O arquivo de importação é escrito à mão pelo usuário, em um editor de texto; a ferramenta
+não o gera, nem por completo nem em parte. Para escrevê-lo, o projetista examina os
+cabeçalhos e algumas linhas de cada CSV e, para cada SGBD, escolhe as entidades e as colunas
+conforme as consultas que aquele SGBD vai atender, o mesmo critério da escolha dos modelos de
+dados (Seção~\ref{sec:persistencia-poliglota}). Nenhuma técnica automática participa dessa
+escolha. O ponto de partida costuma ser o arquivo do cenário exemplo, que acompanha a
+ferramenta, e a referência é o seu JSON Schema (Apêndice~\ref{ap:schemas}), que lista os
+campos aceitos. Em cada SGBD, o usuário declara as entidades (tabelas, coleções, conjuntos de chaves ou rótulos de nós), a fonte de
+cada uma, as colunas e as chaves; quando todas as colunas de uma fonte interessam, basta omitir
+a lista de colunas, e a ferramenta mapeia todas, com os tipos inferidos dos dados
+(Seção~\ref{sec:colunas}). O arquivo de conexão é curto: o endereço e as credenciais de cada
+SGBD. Com os dois prontos, a simulação (\texttt{-{}-dry-run}) confere a configuração e lê os
+dados inteiros sem conectar a nenhum SGBD; se aparece um problema, o usuário corrige o arquivo
+ou os dados e repete. A importação real usa o mesmo comando, sem a simulação. A definição
+automática do mapeamento, a partir dos próprios CSVs, é discutida entre os trabalhos futuros
+(Seção~\ref{sec:futuros}).
+
+O comando principal da linha de comando (CLI) é o seguinte:
 
 \begin{lstlisting}[style=bashstyle]
-python -m polyglotimportcsv \
-  --config caminho/import_config.json \
+python -m polyglotimportcsv --config caminho/import_config.json \
   [--dbms-config caminho/dbms_config.json] \
-  [--source NOME=CAMINHO ...] \
-  [--dry-run] \
-  [--check-dbms] \
-  [--only postgres,redis] \
-  [--chunk-size MB] \
-  [--batch-size N] \
-  [--log-level INFO] \
-  [--sample N | --show-data | --no-data] \
+  [--source NOME=CAMINHO ...] [--dry-run] [--check-dbms] \
+  [--only postgres,redis] [--chunk-size MB] [--batch-size N] \
+  [--log-level INFO] [--sample N | --show-data | --no-data] \
   [--benchmark]
 \end{lstlisting}
 
-Cada parte do comando tem o seguinte papel. A opção \texttt{-{}-config} é a única
-\textbf{obrigatória} e indica o caminho do arquivo JSON de importação, que contém, em seu
-bloco \texttt{sources}, os caminhos dos CSVs a carregar. As demais opções, entre
-colchetes, são opcionais. A opção \texttt{-{}-dbms-config} indica o caminho do arquivo
-JSON de conexão dos SGBDs; quando não é informada, a ferramenta usa o arquivo
-\texttt{dbms\_config.json} do mesmo diretório do arquivo de importação. A opção
-\texttt{-{}-source} \texttt{NOME=CAMINHO} \textbf{sobrescreve}, em tempo de execução, o
-caminho de uma fonte declarada no bloco \texttt{sources} sem editar o arquivo de
-configuração (por exemplo, para apontar a mesma configuração a um conjunto de dados
-maior). Ela não aceita uma lista com separador: para substituir mais de uma fonte, a
-opção é repetida, uma vez por fonte. A Listagem~\ref{lst:source-repetida} mostra uma
-importação do cenário exemplo em que as fontes \texttt{purchase} e \texttt{stock} são
-lidas de outros arquivos.
+Só \texttt{-{}-config}, o caminho do arquivo de importação, é obrigatória. A opção
+\texttt{-{}-dbms-config} indica o arquivo de conexão; sem ela, a ferramenta usa o
+\texttt{dbms\_config.json} da pasta do arquivo de importação. A opção \texttt{-{}-source}
+troca, só nesta execução, o arquivo de uma fonte declarada, por exemplo para apontar a mesma
+configuração a um conjunto de dados maior, e é repetida uma vez por fonte, como em
+\texttt{-{}-source purchase=novos/compras.csv -{}-source stock=novos/estoque.csv}. A opção
+\texttt{-{}-dry-run} faz a simulação; \texttt{-{}-check-dbms} só verifica se os SGBDs
+respondem (Seção~\ref{sec:verificacao-sgbds}); e \texttt{-{}-only} restringe a execução a
+alguns dos SGBDs configurados. As opções \texttt{-{}-chunk-size} e \texttt{-{}-batch-size}
+fixam o tamanho do bloco de leitura e do lote de gravação, que a ferramenta escolhe sozinha
+quando são omitidas (Seção~\ref{sec:modelos-execucao}). As demais controlam o que é mostrado
+no terminal e o registro de métricas (Seção~\ref{sec:observabilidade}).
 
-\begin{lstlisting}[style=bashstyle,caption={Duas fontes substituídas com a opção \texttt{-{}-source} repetida.},label={lst:source-repetida}]
-python -m polyglotimportcsv \
-  --config data/ecommerce/import_config.json \
-  --source purchase=novos/compras.csv \
-  --source stock=novos/estoque.csv
-\end{lstlisting}
+\subsection{Como a Ferramenta foi Construída}
+\label{sec:construcao}
 
-Cada ocorrência de \texttt{-{}-source} associa o nome de uma fonte do bloco
-\texttt{sources} a um novo caminho; as fontes não citadas, como \texttt{select\_product} e
-\texttt{add\_to\_cart}, continuam lidas dos caminhos do arquivo de importação.
+A ferramenta é escrita em Python e publicada como software livre, sob a licença
+MIT\footnote{Disponível em \url{https://github.com/lucasbc92/polyglot-import-csv}, com
+executáveis para Windows e Linux que dispensam a instalação do Python. Os caminhos de arquivo
+citados neste trabalho, como \texttt{data/\allowbreak ecommerce/}, são relativos à raiz desse
+repositório.}. Ela usa a biblioteca pandas para ler os CSVs e converter os tipos, a
+biblioteca jsonschema para validar os arquivos de configuração, os \textit{drivers} oficiais
+de cada SGBD (psycopg2, pymongo, cassandra-driver, redis e neo4j) para gravar e a biblioteca
+rich para o relato no terminal; a interface gráfica usa PySide6.
 
-As outras opções agrupam-se em três conjuntos. O primeiro controla \textbf{o que} e
-\textbf{onde} importar. A opção \texttt{-{}-dry-run} executa todas as etapas de
-validação, inclusive a leitura completa dos dados, e informa quantas linhas
-\textbf{seriam} gravadas em cada destino, sem conectar a nenhum SGBD, o que é útil para
-revisar o mapeamento antes da carga real. A opção \texttt{-{}-check-dbms} apenas verifica
-se os SGBDs destino respondem e encerra sem importar; ela é passada no mesmo comando,
-como em \texttt{python -m polyglotimportcsv -{}-config data/ecommerce/import\_config.json
--{}-check-dbms}, e a interface gráfica oferece a mesma verificação no botão ``Check
-DBMSs'' (seções~\ref{sec:verificacao-sgbds} e~\ref{sec:interface-grafica}). A opção
-\texttt{-{}-only} restringe a execução a um subconjunto dos SGBDs configurados (por
-exemplo, \texttt{-{}-only postgres,redis}).
+O código se organiza em quatro partes. A primeira lê os dois arquivos de configuração,
+valida-os e os reúne em um plano de importação. A segunda lê os CSVs em blocos, infere os
+tipos das colunas e confere os dados. A terceira é um orquestrador que não conhece nenhum
+SGBD: aplica os filtros, converte os tipos e entrega lotes de linhas a uma interface de
+escrita comum. A quarta são os adaptadores, um por SGBD, que implementam essa interface e
+gravam com o \textit{driver} de cada um (Seção~\ref{sec:novos-sgbds}). A primeira versão,
+feita na primeira etapa do TCC, lia cada arquivo inteiro e gravava linha a linha. A segunda
+etapa trouxe a validação dos dados antes da gravação, a escrita em lote, a leitura em blocos
+e a interface gráfica. O comportamento é coberto por testes automatizados com pytest, que
+exercitam cada etapa de validação, o mapeamento, os filtros, a conversão de tipos e a leitura
+em blocos, com SGBDs simulados.
 
-Não há opção para criar ou deixar de criar estruturas: antes de gravar, a ferramenta
-sempre prepara cada SGBD destino. No PostgreSQL, ela cria o esquema e as tabelas que ainda
-não existem e remove as chaves estrangeiras declaradas no mapeamento, que recria ao fim da
-carga, porque as tabelas são gravadas em blocos e uma tabela filha pode receber linhas
-antes da tabela mãe. No Cassandra, cria o \textit{keyspace} e as tabelas que ainda não
-existem; no Neo4j, cria as restrições de unicidade sobre a chave de cada rótulo de nó.
-Estruturas que já existem são reaproveitadas. O MongoDB e o Redis não exigem estrutura
-prévia: coleções e chaves surgem na primeira gravação.
-
-O segundo conjunto define \textbf{como} importar. Os arquivos são lidos em
-\textbf{blocos}, nunca inteiros, e gravados em \textbf{lotes}. Por padrão, a ferramenta
-escolhe sozinha a memória de cada bloco de leitura, conforme o tamanho das fontes e a
-memória livre do computador, e grava lotes de \num{2048} linhas;
-\texttt{-{}-chunk-size} fixa o bloco à mão, em MB, e \texttt{-{}-batch-size}, o número de
-linhas de cada lote, limitado às linhas de um bloco. A seção~\ref{sec:modelos-execucao}
-descreve esse modelo de execução e a escolha automática.
-
-O terceiro conjunto governa a \textbf{observabilidade} da execução ---
-\texttt{-{}-log-level} ajusta o nível de detalhe das mensagens no terminal;
-\texttt{-{}-sample}~\texttt{N} exibe as primeiras \texttt{N} linhas de cada entidade (50,
-por padrão), enquanto \texttt{-{}-show-data} exibe todas as linhas e \texttt{-{}-no-data},
-nenhuma; e \texttt{-{}-benchmark} registra métricas de desempenho por fase ---; essas
-opções são descritas em detalhe na seção~\ref{sec:observabilidade}.
-
-
-\section{Formato de Configuração (JSON Schema)}
+\section{Formato de Configuração}
 \label{sec:config-format}
 
-A configuração da ferramenta é dividida em \textbf{dois arquivos JSON}. O arquivo de
-\textbf{importação} (\texttt{import\_config.json}) declara as fontes de dados e o
-\textbf{mapeamento} das suas colunas para entidades e relacionamentos em cada SGBD; o
-arquivo de \textbf{conexão} (\texttt{dbms\_config.json}) declara quais SGBDs estão
-disponíveis e como alcançá-los. Cada arquivo é validado por um \textbf{JSON Schema}
-próprio, embutido na ferramenta em \texttt{src/\allowbreak polyglotimportcsv/\allowbreak
-schemas/} e reproduzido no Apêndice~\ref{ap:schemas}.
-
-Os exemplos desta seção vêm do \textbf{cenário exemplo}, o de comércio eletrônico
-apresentado na Seção~\ref{sec:persistencia-poliglota} (Figura~\ref{fig:polyglot-ecommerce}), cujos
-arquivos acompanham o repositório da ferramenta em \texttt{data/\allowbreak ecommerce/}.
-Os dados desse cenário registram os eventos de uma loja virtual, de quatro tipos,
-resumidos na Tabela~\ref{tab:eventos-ecommerce}. Todo evento registra o instante em que
-ocorreu e o usuário envolvido; a tabela indica os demais dados de cada tipo.
+Cada um dos dois arquivos de configuração é validado por um JSON Schema próprio, embutido na
+ferramenta e reproduzido no Apêndice~\ref{ap:schemas}. Os exemplos desta seção vêm do
+cenário exemplo, o de comércio eletrônico da Seção~\ref{sec:persistencia-poliglota}, cujos
+arquivos estão em \texttt{data/\allowbreak ecommerce/}. Os dados desse cenário registram
+quatro tipos de evento de uma loja virtual, resumidos na Tabela~\ref{tab:eventos-ecommerce};
+todo evento registra também o instante e o usuário.
 
 \begin{table}[H]
   \caption{Tipos de evento do cenário exemplo.}
@@ -154,30 +279,23 @@ ocorreu e o usuário envolvido; a tabela indica os demais dados de cada tipo.
   {\footnotesize Fonte: Elaborado pelo autor (2026).}
 \end{table}
 
-Cada tipo de evento tem o seu próprio CSV, com oito linhas:
-\texttt{ecommerce\_\allowbreak stock.csv}, \texttt{ecommerce\_\allowbreak purchase.csv},
-\texttt{ecommerce\_\allowbreak select\_\allowbreak product.csv} e
-\texttt{ecommerce\_\allowbreak add\_\allowbreak to\_\allowbreak cart.csv}. Os mesmos eventos estão também reunidos em um único
-arquivo, \texttt{ecommerce\_join.csv}, cuja primeira coluna (\texttt{action}) indica o
-tipo de cada linha. O Apêndice~\ref{ap:csv} reproduz esses dados em forma tabular.
-
-As subseções seguintes descrevem cada arquivo da raiz até as folhas do seu schema: a
-Seção~\ref{sec:arquivo-importacao} apresenta o arquivo de importação; a
-Seção~\ref{sec:importacao-por-sgbd}, o que esse arquivo tem de específico em cada SGBD; a
-Seção~\ref{sec:arquivo-conexao}, o arquivo de conexão; e a Seção~\ref{sec:validacao}, as
-validações aplicadas aos dois antes da importação.
+Cada tipo de evento tem o seu CSV, com oito linhas (\texttt{ecommerce\_\allowbreak
+stock.csv}, \texttt{ecommerce\_\allowbreak purchase.csv}, \texttt{ecommerce\_\allowbreak
+select\_\allowbreak product.csv} e \texttt{ecommerce\_\allowbreak add\_\allowbreak to\_\allowbreak
+cart.csv}), e os mesmos eventos estão reunidos em \texttt{ecommerce\_join.csv}, cuja
+primeira coluna (\texttt{action}) indica o tipo de cada linha. O Apêndice~\ref{ap:csv}
+reproduz esses dados.
 
 \subsection{O Arquivo de Importação}
 \label{sec:arquivo-importacao}
 
-A Figura~\ref{fig:import-schema} mostra a estrutura do schema do arquivo de importação,
-da raiz (no alto) até as folhas (embaixo); o asterisco marca os campos que o próprio JSON
-Schema exige. A Tabela~\ref{tab:partes-importacao} resume a finalidade de cada parte e
-indica quais podem ser omitidas.
+A Figura~\ref{fig:import-schema} mostra a estrutura do schema do arquivo de importação, da
+raiz até as folhas; o asterisco marca os campos que o JSON Schema exige. A
+Tabela~\ref{tab:partes-importacao} resume a finalidade de cada parte.
 
 \begin{figure}[H]
   \centering
-  \includegraphics[width=15cm]{images/figure8-import-schema}
+  \includegraphics[width=14.5cm]{images/figure8-import-schema}
   \caption{Estrutura do JSON Schema de importação (\texttt{import\_config}).}
   \label{fig:import-schema}
   \par\vspace{4pt}
@@ -209,15 +327,11 @@ indica quais podem ser omitidas.
   {\footnotesize Fonte: Elaborado pelo autor (2026).}
 \end{table}
 
-Os blocos de SGBD aparecem como obrigatórios na tabela, mas não na figura, porque a
-exigência não está no JSON Schema: ele aceita um arquivo sem nenhum bloco de SGBD. Quem
-a confere é a execução, que termina com código de saída 1 quando não resta nenhum SGBD
-destino, inclusive quando a opção \texttt{-{}-only} exclui todos os configurados.
-
-A Listagem~\ref{lst:import-minimo} mostra um trecho do arquivo de importação do cenário
-exemplo que percorre essa estrutura da raiz até as folhas: o bloco \texttt{sources}, o bloco do
-PostgreSQL, uma de suas entidades e duas de suas colunas. As reticências (\texttt{...})
-marcam o conteúdo omitido; o arquivo completo está no Apêndice~\ref{ap:config}.
+Os blocos de SGBD são obrigatórios na tabela, mas não na figura, porque o JSON Schema aceita
+um arquivo sem nenhum deles; quem recusa esse arquivo é a execução, que termina com erro
+quando não resta nenhum SGBD de destino. A Listagem~\ref{lst:import-minimo} mostra um trecho
+do arquivo do cenário exemplo, da raiz até as colunas; as reticências marcam o conteúdo
+omitido, e o arquivo completo está no Apêndice~\ref{ap:config}.
 
 \begin{lstlisting}[style=jsonstyle,caption={Trecho do arquivo de importação, da raiz até as colunas.},label={lst:import-minimo}]
 "sources": {
@@ -241,188 +355,90 @@ marcam o conteúdo omitido; o arquivo completo está no Apêndice~\ref{ap:config
 ...
 \end{lstlisting}
 
-Lido de cima para baixo, o trecho diz que: o bloco \texttt{sources} nomeia os arquivos de
-dados; o bloco \texttt{postgres} indica que parte dos dados vai para o PostgreSQL; a
-entidade \texttt{inventory} será uma tabela, alimentada pela fonte \texttt{stock}; e cada
-entrada de \texttt{columns} cria uma coluna dessa tabela. As subseções a seguir explicam
-cada um desses níveis, nessa ordem.
+O bloco \texttt{sources} nomeia os arquivos de dados; o bloco \texttt{postgres} indica que
+parte dos dados vai para o PostgreSQL; a entidade \texttt{inventory} será uma tabela,
+alimentada pela fonte \texttt{stock}; e cada entrada de \texttt{columns} cria uma coluna
+dessa tabela. As subseções a seguir explicam cada nível.
 
 \subsubsection{Raiz e bloco \texttt{sources}}
 \label{sec:sources}
 
-A raiz do arquivo admite apenas o bloco \texttt{sources}, obrigatório, e um bloco por SGBD
-destino. Qualquer outra chave é rejeitada (\texttt{additionalProperties: false}), de
-modo que um erro de digitação como \texttt{postgress} é apontado na validação em vez de
-ser ignorado.
+A raiz admite o bloco \texttt{sources}, obrigatório, e um bloco por SGBD. Qualquer outra
+chave é rejeitada, de modo que um erro de digitação como \texttt{postgress} é apontado na
+validação em vez de ser ignorado. O bloco \texttt{sources} dá um nome a cada CSV, e as
+entidades citam as fontes por esse nome. No modo multifonte, cada nome aponta para um CSV,
+como na Listagem~\ref{lst:import-minimo}. No modo combinado, uma única fonte aponta para o
+arquivo que reúne todos os eventos:
 
-O bloco \texttt{sources} dá um \textbf{nome} a cada arquivo CSV de entrada, e as entidades
-referem-se às fontes por esse nome. Há duas formas de declarar as fontes, que
-correspondem aos dois modos de importação. No modo \textbf{multifonte}, cada nome aponta
-diretamente para um CSV, como na Listagem~\ref{lst:sources-multi}: uma fonte por tipo de
-evento.
-
-\begin{lstlisting}[style=jsonstyle,caption={Bloco \texttt{sources} no modo multifonte (um CSV por conjunto de dados).},label={lst:sources-multi}]
-"sources": {
-  "stock":          "ecommerce_stock.csv",
-  "purchase":       "ecommerce_purchase.csv",
-  "select_product": "ecommerce_select_product.csv",
-  "add_to_cart":    "ecommerce_add_to_cart.csv"
-}
-\end{lstlisting}
-
-No modo \textbf{combinado}, uma única fonte aponta para o CSV que reúne todos os eventos, e
-\texttt{"origin\_column": true} indica que a primeira coluna desse arquivo identifica a
-origem de cada linha, como na Listagem~\ref{lst:sources-combined}.
-
-\begin{lstlisting}[style=jsonstyle,caption={Bloco \texttt{sources} no modo combinado (um CSV com coluna de origem).},label={lst:sources-combined}]
+\begin{lstlisting}[style=jsonstyle,caption={Bloco \texttt{sources} no modo combinado.},label={lst:sources-combined}]
 "sources": {
   "ecommerce": { "file": "ecommerce_join.csv", "origin_column": true }
 }
 \end{lstlisting}
 
-Ao carregar uma fonte combinada, a ferramenta separa as linhas pelo valor da primeira
-coluna e registra, além da própria fonte, uma fonte para cada valor distinto. Assim, os
-nomes \texttt{stock}, \texttt{purchase}, \texttt{select\_product} e \texttt{add\_to\_cart}
-ficam disponíveis como no modo multifonte, e o restante do arquivo de importação é
-idêntico nos dois modos. Em ambos, cada linha recebe ainda uma \textbf{pseudo-coluna}
-\texttt{\_source} com a sua origem --- o nome da fonte, no modo multifonte, ou o valor da
-coluna de origem, no modo combinado ---, que pode ser mapeada como qualquer outra
-coluna (um exemplo aparece na Listagem~\ref{lst:cassandra-import}).
+Com \texttt{"origin\_column": true}, a primeira coluna do arquivo indica a origem de cada
+linha, e a ferramenta registra uma fonte para cada valor distinto dessa coluna. Os nomes
+\texttt{stock}, \texttt{purchase}, \texttt{select\_product} e \texttt{add\_to\_cart} ficam,
+assim, disponíveis como no modo multifonte, e o resto do arquivo de importação é igual nos
+dois modos. Nos dois, cada linha recebe ainda uma pseudo-coluna \texttt{\_source} com a sua
+origem, que pode ser mapeada como qualquer outra coluna
+(Listagem~\ref{lst:cassandra-import}).
 
-Nos dois modos, a \textbf{primeira linha de todo CSV é o seu cabeçalho}: é dela que vêm
-os nomes das colunas, aos quais o mapeamento se refere. O cabeçalho é, portanto,
-\textbf{obrigatório}, e a ferramenta não tem como distingui-lo de uma linha de dados. Em
-um CSV sem cabeçalho, a primeira linha de dados seria tomada como nomes de coluna e não
-seria importada. Quando o mapeamento se refere às colunas pelo nome, elas não seriam
-encontradas, e a execução terminaria com erro na validação (Seção~\ref{sec:validacao}).
-Com o mapeamento automático ou com colunas indicadas pela posição, porém, não haveria
-erro: a importação prosseguiria sem a primeira linha e, no mapeamento automático, com os
-valores dela como nomes de coluna. No modo combinado, a
-primeira coluna do cabeçalho é a coluna de origem.
+A primeira linha de todo CSV é tomada como cabeçalho, e é dela que vêm os nomes de coluna a
+que o mapeamento se refere. A ferramenta não tem como distinguir um cabeçalho de uma linha de
+dados: em um CSV sem cabeçalho, a primeira linha de dados seria tomada como nomes de coluna.
+Se o mapeamento cita colunas pelo nome, a validação aponta as colunas que faltam; com o
+mapeamento automático ou com colunas indicadas pela posição, a importação prosseguiria sem a
+primeira linha.
 
-\subsubsection{Blocos de SGBD}
-\label{sec:blocos-sgbd}
-
-Cada bloco de SGBD (\texttt{postgres}, \texttt{mongodb}, \texttt{cassandra},
-\texttt{redis} ou \texttt{neo4j}) descreve o que será gravado naquele SGBD; só aparecem os
-blocos dos SGBDs que se deseja alimentar. A Listagem~\ref{lst:bloco-postgres} mostra o
-esqueleto do bloco do PostgreSQL no cenário exemplo, com o conteúdo de cada entrada
-omitido.
-
-\begin{lstlisting}[style=jsonstyle,caption={Esqueleto do bloco \texttt{postgres} do arquivo de importação.},label={lst:bloco-postgres}]
-"postgres": {
-  "entities": {
-    "categories": { ... },
-    "products":   { ... },
-    "inventory":  { ... },
-    "orders":     { ... }
-  },
-  "relationships": {
-    "product_category": { ... },
-    "order_product":    { ... }
-  }
-}
-\end{lstlisting}
-
-O mapa \texttt{entities}, obrigatório, contém as entidades a criar, cada uma identificada
-pelo nome que terá no SGBD --- aqui, quatro tabelas. O mapa \texttt{relationships},
-opcional, existe apenas nos blocos do PostgreSQL, onde declara chaves estrangeiras, e do
-Neo4j, onde declara arestas; ambos são detalhados na Seção~\ref{sec:importacao-por-sgbd}.
-
-\subsubsection{Entidade}
+\subsubsection{Blocos de SGBD e entidades}
 \label{sec:entidade}
 
-Uma entidade representa um alvo no SGBD: uma tabela no PostgreSQL ou no Cassandra, uma
-coleção no MongoDB, um conjunto de chaves no Redis ou um rótulo de nó no Neo4j. Todos os
-SGBDs usam a mesma definição de entidade, exemplificada na Listagem~\ref{lst:entidade}
-pela entidade \texttt{inventory} do PostgreSQL.
+Cada bloco de SGBD (\texttt{postgres}, \texttt{mongodb}, \texttt{cassandra},
+\texttt{redis} ou \texttt{neo4j}) tem o mapa \texttt{entities}, obrigatório, e, no
+PostgreSQL e no Neo4j, o mapa opcional \texttt{relationships}, que declara chaves
+estrangeiras e arestas. Uma entidade é um alvo no SGBD: uma tabela no PostgreSQL ou no
+Cassandra, uma coleção no MongoDB, um conjunto de chaves no Redis ou um rótulo de nó no
+Neo4j. Todos os SGBDs usam a mesma definição de entidade, cujos campos são opcionais:
+\texttt{source} indica a fonte lida, uma lista de fontes cujas linhas são unidas em uma só
+entidade, ou, se omitido, a fonte com o nome da entidade; \texttt{columns} lista as colunas
+(Seção~\ref{sec:colunas}); \texttt{filters} restringe as linhas; e
+\texttt{cassandra\_partition} e \texttt{cassandra\_cluster} definem a chave primária no
+Cassandra.
 
-\begin{lstlisting}[style=jsonstyle,caption={Entidade \texttt{inventory} do arquivo de importação.},label={lst:entidade}]
-"inventory": {
-  "source": "stock",
-  "columns": {
-    "product_id":         { "is_key": true, "db_type": "BIGINT" },
-    "quantity_available": { "db_type": "BIGINT" },
-    "last_restock_date":  { "db_type": "TIMESTAMPTZ" },
-    "price":              { "db_type": "NUMERIC(14,2)" }
-  }
-}
-\end{lstlisting}
-
-Todos os campos de uma entidade são opcionais:
-
-\begin{itemize}
-  \item \texttt{source} indica a fonte da qual a entidade lê. Pode ser o nome de uma fonte,
-  como na listagem; uma lista de nomes (\texttt{"source": ["stock", "purchase"]}), caso em
-  que as linhas das fontes são unidas em uma só entidade, com valores vazios nas colunas
-  que faltam em alguma delas; ou ser omitido, caso em que a entidade lê da fonte que tem o
-  seu próprio nome.
-  \item \texttt{columns} lista as colunas da entidade (Seção~\ref{sec:colunas}). Se for
-  omitido, a entidade recebe \textbf{todas} as colunas da fonte, com os nomes do CSV e
-  tipos inferidos dos próprios dados; é o \textbf{mapeamento automático}, que
-  \texttt{auto\_map} e \texttt{csv\_columns} ajustam, como descreve a mesma seção.
-  \item \texttt{filters} restringe as linhas da fonte que participam da entidade, como
-  descrito a seguir.
-  \item \texttt{cassandra\_partition} e \texttt{cassandra\_cluster} definem a chave
-  primária no Cassandra (Seção~\ref{sec:importacao-por-sgbd}).
-\end{itemize}
-
-No cenário exemplo, cada tipo de evento já vem de uma fonte própria, e nenhuma entidade
-precisa de filtros para selecionar linhas. A Listagem~\ref{lst:filtro} mostra um filtro
-ilustrativo, que não faz parte do cenário exemplo: aplicado a uma entidade que lê da fonte
-\texttt{purchase}, ele manteria apenas as compras pagas com cartão de crédito.
-
-\begin{lstlisting}[style=jsonstyle,caption={Filtro ilustrativo sobre a coluna \texttt{payment\_method}.},label={lst:filtro}]
-"filters": [
-  { "column": "payment_method", "operator": "==", "value": "credit_card" }
-]
-\end{lstlisting}
-
-Cada filtro exige a coluna (\texttt{column}) e o operador (\texttt{operator}), que pode ser
-\texttt{==}, \texttt{!=}, \texttt{>}, \texttt{<}, \texttt{>=}, \texttt{<=}, \texttt{in},
-\texttt{not\_in} ou \texttt{each}; o valor comparado (\texttt{value}) também é exigido,
-exceto com \texttt{each}, e é uma lista com \texttt{in} e \texttt{not\_in}.
-
-O operador \texttt{each} não restringe as linhas, e sim \textbf{divide} a entidade: cada
-valor distinto da coluna gera um alvo próprio, com as linhas que têm esse valor. O
-cenário exemplo usa esse operador na coleção \texttt{orders} do MongoDB, que guarda um
-documento por compra e é dividida pelo estado do comprador. A
-Listagem~\ref{lst:each-orders} reproduz essa entidade, com parte das colunas omitida.
+Cada filtro tem uma coluna (\texttt{column}), um operador (\texttt{operator}) e, exceto com
+o operador \texttt{each}, um valor (\texttt{value}). Os operadores são \texttt{==},
+\texttt{!=}, \texttt{>}, \texttt{<}, \texttt{>=}, \texttt{<=}, \texttt{in} e
+\texttt{not\_in}, estes dois com uma lista de valores. O filtro
+\texttt{\{"column": "payment\_method", "operator": "==", "value": "credit\_card"\}}, por
+exemplo, manteria só as compras pagas com cartão de crédito. O operador \texttt{each} não
+restringe as linhas: ele divide a entidade, e cada valor distinto da coluna gera um alvo
+próprio. O cenário exemplo o usa na coleção \texttt{orders} do MongoDB, dividida pelo
+estado do comprador, como mostra a Listagem~\ref{lst:each-orders}.
 
 \begin{lstlisting}[style=jsonstyle,caption={Coleção \texttt{orders} do MongoDB, dividida por estado com o operador \texttt{each}.},label={lst:each-orders}]
 "orders": {
   "source": "purchase",
-  "columns": {
-    "order_number": {},
-    "user_id": {},
-    ...
-  },
+  "columns": { "order_number": {}, "user_id": {}, ... },
   "filters": [
     { "column": "state", "operator": "each", "target_suffix": "state_{value}" }
   ]
 }
 \end{lstlisting}
 
-O campo \texttt{target\_suffix} é um modelo para o nome de cada parte: o marcador
-\texttt{\{value\}}, obrigatório e único, é trocado pelo valor da coluna, com cada trecho
-de caracteres que não sejam letras, dígitos ou sublinhado substituído por um sublinhado; o
-nome final é o da entidade, um sublinhado e o modelo preenchido. As oito compras do cenário exemplo
-vêm de sete estados, e a importação grava sete coleções: \texttt{orders\_state\_CA},
-\texttt{orders\_state\_RJ}, \texttt{orders\_state\_RS}, \texttt{orders\_state\_SC},
-\texttt{orders\_state\_SE} e \texttt{orders\_state\_TO}, com um documento cada, e
-\texttt{orders\_state\_SP}, com dois. Sem \texttt{target\_suffix}, o sufixo seria o próprio
-valor (\texttt{orders\_CA}, \ldots). Linhas com a coluna vazia não geram alvo, cada
-entidade admite um único \texttt{each}, e nenhum relacionamento pode apontar para uma
-entidade dividida, pois ela não tem um alvo único; a validação recusa essa configuração
-antes de gravar.
+O campo \texttt{target\_suffix} é o modelo do nome de cada parte: o marcador
+\texttt{\{value\}} é trocado pelo valor da coluna, e o nome final é o da entidade, um
+sublinhado e o modelo preenchido. As oito compras do cenário vêm de sete estados, e a
+importação grava sete coleções, de \texttt{orders\_state\_CA} a \texttt{orders\_state\_TO}.
+Cada entidade admite um único \texttt{each}, e nenhum relacionamento pode apontar para uma
+entidade dividida, pois ela não tem um alvo único; a validação recusa essa configuração.
 
 \subsubsection{Colunas}
 \label{sec:colunas}
 
-O mapa \texttt{columns} associa cada atributo da entidade a uma coluna do CSV. A
-Listagem~\ref{lst:colunas} mostra três entradas: as duas primeiras pertencem à entidade
-\texttt{user\_activity\_log} do Cassandra (Listagem~\ref{lst:cassandra-import}); a
-terceira é ilustrativa.
+O mapa \texttt{columns} liga cada atributo da entidade a uma coluna do CSV. Por padrão, a
+chave de cada entrada é ao mesmo tempo o nome da coluna no CSV e o do atributo no SGBD. A
+Listagem~\ref{lst:colunas} mostra as três formas de mapear uma coluna.
 
 \begin{lstlisting}[style=jsonstyle,caption={Três formas de mapear uma coluna.},label={lst:colunas}]
 "columns": {
@@ -432,116 +448,90 @@ terceira é ilustrativa.
 }
 \end{lstlisting}
 
-A chave de cada entrada dá, por padrão, dois nomes ao mesmo tempo: o da coluna lida no CSV
-e o do atributo gravado no SGBD. Na primeira entrada, os dois nomes são iguais à chave
-(\texttt{product\_id}), e o objeto vazio basta. Na segunda, a coluna \texttt{timestamp} do
-CSV é gravada com outro nome, \texttt{event\_time}, indicado em \texttt{schema\_column}.
-Na terceira, o atributo se chama \texttt{preco} no SGBD, mas é lido da coluna
-\texttt{price} do CSV, indicada em \texttt{csv\_column}; esse campo também aceita a
-posição da coluna de dados, a partir de 1. A
-Tabela~\ref{tab:columnspec} resume os quatro campos que uma entrada pode ter.
+Na primeira entrada, os dois nomes são \texttt{product\_id}. Na segunda, a coluna
+\texttt{timestamp} do CSV é gravada como \texttt{event\_time}. Na terceira, o atributo
+\texttt{preco} é lido da coluna \texttt{price}; \texttt{csv\_column} também aceita a posição
+da coluna, a partir de 1. Os outros dois campos de uma coluna são \texttt{is\_key}, que marca
+a chave (primária no PostgreSQL, de \texttt{MERGE} no Neo4j, a chave no Redis), e
+\texttt{db\_type}, o tipo SQL ou CQL usado na criação da tabela. No MongoDB, uma entrada pode
+conter outro mapa de colunas, o que produz um subdocumento (Listagem~\ref{lst:mongo-import}).
+
+Quando \texttt{columns} é omitido, a entidade recebe todas as colunas da fonte, com os nomes
+do CSV. Com \texttt{"auto\_map": true}, as colunas declaradas somam-se às automáticas e
+prevalecem sobre elas, e \texttt{csv\_columns} limita o mapeamento automático a algumas
+colunas, por nome, por posição ou por intervalo, como \texttt{"10-13"}.
+
+\subsubsection{Inferência e conversão de tipos}
+\label{sec:tipos}
+
+Todos os valores do CSV são lidos como texto. Só a célula vazia é tratada como ausência de
+valor: textos como \texttt{NULL} ou \texttt{NA} continuam sendo texto. Antes de gravar, a
+leitura de inferência percorre cada arquivo inteiro, em blocos, e classifica cada coluna pela
+primeira regra da Tabela~\ref{tab:regras-tipos} que os seus valores não vazios satisfazem.
 
 \begin{table}[H]
-  \caption{Campos de mapeamento de coluna (\texttt{columnSpec}).}
-  \label{tab:columnspec}
+  \caption{Regras de classificação das colunas, na ordem em que são aplicadas.}
+  \label{tab:regras-tipos}
   \centering
-  \begin{tabular}{>{\ttfamily}l l l >{\raggedright\arraybackslash}p{5cm}}
+  \setlength{\tabcolsep}{3pt}
+  \begin{tabular}{>{\raggedright\arraybackslash}p{2.3cm} >{\raggedright\arraybackslash}p{9.0cm} >{\raggedright\arraybackslash}p{3.0cm}}
     \toprule
-    \normalfont\textbf{Campo} & \textbf{Tipo} & \textbf{Obrigatório} & \textbf{Descrição} \\
+    \textbf{Tipo} & \textbf{Regra sobre os valores não vazios} & \textbf{Tipo criado} \\
     \midrule
-    csv\_column    & \textit{string} ou inteiro ($\geq 1$) & não & Cabeçalho CSV ou posição da coluna de dados (base 1). Padrão: a chave. \\
-    schema\_column & \textit{string} & não & Nome do atributo no SGBD destino. Padrão: a chave. \\
-    is\_key        & booleano & não & Chave primária, chave de \texttt{MERGE} (Neo4j) ou chave Redis. \\
-    db\_type       & \textit{string} & não & Tipo SQL/CQL para geração de DDL. \\
+    vazia & não há nenhum & \texttt{TEXT} \\
+    booleana & todos são \texttt{true} ou \texttt{false}, sem distinguir maiúsculas & \texttt{BOOLEAN} \\
+    inteira & todos são números e nenhum tem parte fracionária (\texttt{3.0} conta como inteiro) & \texttt{BIGINT} \\
+    real & todos são números, e algum tem parte fracionária & \texttt{NUMERIC} \\
+    data e hora & mais de 85\% são datas; um valor só de dígitos nunca conta como data & \texttt{TIMESTAMPTZ} \\
+    texto & nenhuma das regras anteriores & \texttt{TEXT} \\
     \bottomrule
   \end{tabular}
   \par\vspace{4pt}
-  {\footnotesize Fonte: Elaborado pelo autor (2026).}
+  {\footnotesize Fonte: Elaborado pelo autor (2026), a partir do código da ferramenta.}
 \end{table}
 
-No lugar de uma entrada simples, \texttt{columns} pode conter um novo mapa de colunas.
-Esse \textbf{aninhamento} só é aceito no MongoDB, onde produz um subdocumento
-(Listagem~\ref{lst:mongo-import}).
+A coluna da direita é o tipo que o PostgreSQL recebe quando a coluna vem do mapeamento
+automático e não tem \texttt{db\_type}. Nas colunas declaradas sem tipo, o PostgreSQL usa
+\texttt{TEXT}, e o Cassandra, o tipo inferido.
 
-\textbf{Mapeamento automático.} Quando \texttt{columns} é omitido, a entidade recebe todas
-as colunas da sua fonte, com os nomes do CSV. Com \texttt{"auto\_map": true}, as colunas
-declaradas em \texttt{columns} somam-se às automáticas e prevalecem sobre elas: na
-Listagem~\ref{lst:redis-import}, a entidade \texttt{shopping\_cart} declara apenas a
-coluna-chave e recebe as demais automaticamente. Nos dois casos, \texttt{csv\_columns}
-limita o mapeamento automático às colunas indicadas, por nome, por posição (a partir de 1)
-ou por intervalo, como \texttt{"1-5"}. A Listagem~\ref{lst:csv-columns} mostra uma
-entidade criada só para ilustrar esse recurso, fora do cenário exemplo, que lê da fonte
-\texttt{stock}.
+Como cada arquivo é lido em blocos, a classificação não guarda os valores, só contagens por
+coluna, somadas bloco a bloco: quantos valores não vazios houve, se todos até ali eram
+booleanos, numéricos ou inteiros e quantos se reconheceram como datas. Um bloco só de
+números não é testado como datas. Nos demais, cada valor distinto do bloco é testado uma vez,
+com o peso do número de vezes em que aparece, e o teste para assim que o resultado do bloco
+está decidido. Em uma coluna de nomes, por exemplo, o teste de um bloco para quando os valores
+que não são datas passam de 15\% dos valores do bloco, sem que o resto seja testado. Quando os blocos de um arquivo não concordam sobre uma coluna, a
+ferramenta lê de novo só essa coluna e testa todos os seus valores. Uma entidade que une
+várias fontes combina as contagens de todas elas: uma coluna inteira em uma fonte e real em
+outra é real.
 
-\begin{lstlisting}[style=jsonstyle,caption={Entidade ilustrativa com \texttt{auto\_map} e \texttt{csv\_columns}.},label={lst:csv-columns}]
-"product_summary": {
-  "source": "stock",
-  "auto_map": true,
-  "csv_columns": ["10-13", "price"],
-  "columns": { "product_id": { "schema_column": "id" } }
-}
-\end{lstlisting}
+A regra dos dígitos resolve uma ambiguidade. O leitor de datas aceitaria um número isolado
+como um ano (\texttt{1000} como 1º de janeiro de 1000), e uma coluna de identificadores
+numéricos acima de 999 passaria por coluna de datas. Por isso, um valor só de dígitos nunca
+conta como data, e uma data numérica, como \texttt{20231102}, é tratada como inteiro. As datas
+podem vir em formatos diferentes na mesma coluna: cada valor é reconhecido pelo seu próprio
+formato, primeiro como ISO~8601 e, se não for, por um leitor de formatos variados. As datas
+que trazem fuso horário são convertidas para UTC, e as que não trazem são tomadas como UTC.
 
-O intervalo \texttt{"10-13"} seleciona as colunas de dados da 10.ª à 13.ª do arquivo
-\texttt{ecommerce\_stock.csv} (\texttt{product\_id}, \texttt{product\_name},
-\texttt{product\_variant} e \texttt{product\_brand}), e \texttt{"price"} acrescenta uma
-coluna pelo nome. Como \texttt{auto\_map} está ativo, a coluna \texttt{product\_id},
-declarada em \texttt{columns}, prevalece sobre a automática e é gravada como
-\texttt{id}. A entidade recebe, assim, cinco atributos: \texttt{id},
-\texttt{product\_name}, \texttt{product\_variant}, \texttt{product\_brand} e
-\texttt{price}.
+Com os tipos fixados, cada bloco é convertido coluna a coluna, e o tipo de uma coluna não muda
+de um bloco para outro. A célula vazia vira o valor nulo do SGBD em todas as colunas. Um valor
+que não converte, como o texto que sobra dos até 15\% de uma coluna de datas, não chega a ser
+gravado: a leitura de validação o aponta, com o arquivo, a
+linha, a coluna e o valor, e a execução termina sem gravar nada
+(Seção~\ref{sec:validacao}).
 
-\textbf{Inferência de tipos.} Todos os valores são lidos inicialmente como texto,
-preservando o conteúdo original do arquivo. Antes de gravar, uma \textbf{leitura de
-inferência} percorre cada arquivo inteiro, em blocos, e classifica cada coluna: booleana,
-se todos os valores não vazios são booleanos; inteira ou real, se todos são numéricos
-(inteira quando nenhum tem parte fracionária); data/hora, se mais de 85\% dos valores não
-vazios são datas; texto, nos demais casos; e vazia, se não há valor. Os valores são então
-convertidos para o tipo nativo correspondente, e um valor que não converte, como uma data
-inválida numa coluna de datas, é apontado na validação (Seção~\ref{sec:validacao}).
-Essa classificação também define o tipo de destino (\texttt{db\_type}) usado na geração de
-DDL quando a coluna é auto-mapeada, segundo a correspondência da
-Tabela~\ref{tab:kinds}. Para uma coluna declarada sem \texttt{db\_type}, o PostgreSQL
-usa \texttt{TEXT}, enquanto o Cassandra usa o tipo inferido.
-
-\begin{table}[H]
-  \caption{Correspondência entre tipo inferido e tipo de destino na geração de DDL.}
-  \label{tab:kinds}
-  \centering
-  \begin{tabular}{l l}
-    \toprule
-    \textbf{Tipo inferido} & \textbf{Tipo de destino (\texttt{db\_type})} \\
-    \midrule
-    inteiro (\textit{integer})   & \texttt{BIGINT} \\
-    real (\textit{float})        & \texttt{NUMERIC} \\
-    data/hora (\textit{datetime}) & \texttt{TIMESTAMPTZ} \\
-    booleano (\textit{boolean})  & \texttt{BOOLEAN} \\
-    texto (\textit{string}) ou vazia & \texttt{TEXT} \\
-    \bottomrule
-  \end{tabular}
-  \par\vspace{4pt}
-  {\footnotesize Fonte: Elaborado pelo autor (2026).}
-\end{table}
-
-\subsection{Particularidades de Cada SGBD no Arquivo de Importação}
+\subsection{Particularidades de Cada SGBD}
 \label{sec:importacao-por-sgbd}
 
-Os cinco blocos de SGBD destino usam a mesma definição de entidade, mas cada SGBD acrescenta
-regras próprias, decorrentes do seu modelo de dados. Esta subseção apresenta essas regras,
-cada uma com o trecho correspondente do arquivo de importação do cenário exemplo; o arquivo
-completo está no Apêndice~\ref{ap:config}.
+Os cinco SGBDs usam a mesma definição de entidade, e cada um acrescenta regras que vêm do seu
+modelo de dados. No PostgreSQL, as entidades são tabelas de colunas simples, \texttt{db\_type}
+define o tipo de cada coluna na criação da tabela e as colunas com \texttt{is\_key} formam a
+chave primária. O mapa \texttt{relationships} declara chaves estrangeiras: \texttt{from} é a
+tabela que contém a chave, \texttt{to} é a tabela referenciada, \texttt{foreign\_key} é a
+coluna de \texttt{from} e \texttt{references\_key}, a de \texttt{to}, como na
+Listagem~\ref{lst:pg-import}.
 
-\textbf{PostgreSQL.} As entidades são tabelas e só admitem colunas simples, sem
-aninhamento. O campo \texttt{db\_type} de cada coluna define o tipo usado na criação da
-tabela (\texttt{CREATE TABLE}), quando ela ainda não existe, e as colunas
-com \texttt{is\_key} formam a chave primária. O mapa \texttt{relationships} declara chaves
-estrangeiras: \texttt{from} é a tabela que contém a chave, \texttt{to} é a tabela
-referenciada, \texttt{foreign\_key} é a coluna de \texttt{from} e \texttt{references\_key}
-é a coluna de \texttt{to} (por padrão, a de mesmo nome). A
-Listagem~\ref{lst:pg-import} mostra a entidade \texttt{products} e a chave estrangeira que
-a liga às categorias.
-
-\begin{lstlisting}[style=jsonstyle,caption={Fragmento de importação PostgreSQL com chave estrangeira.},label={lst:pg-import}]
+\begin{lstlisting}[style=jsonstyle,caption={Entidade do PostgreSQL com chave estrangeira.},label={lst:pg-import}]
 "postgres": {
   "entities": {
     "products": {
@@ -549,7 +539,6 @@ a liga às categorias.
       "columns": {
         "product_id":   { "is_key": true, "db_type": "BIGINT" },
         "product_name": { "db_type": "TEXT" },
-        ...
         "category_id":  { "db_type": "BIGINT" },
         ...
       }
@@ -557,329 +546,149 @@ a liga às categorias.
     ...
   },
   "relationships": {
-    "product_category": {
-      "from": "products",
-      "to":   "categories",
-      "foreign_key":    "category_id",
-      "references_key": "category_id"
-    },
+    "product_category": { "from": "products", "to": "categories",
+      "foreign_key": "category_id", "references_key": "category_id" },
     ...
   }
 }
 \end{lstlisting}
 
-As reticências omitem três colunas de \texttt{products} (variante, marca e preço), as
-outras três entidades (\texttt{categories}, \texttt{inventory} e \texttt{orders}) e a
-segunda chave estrangeira (\texttt{order\_product}, de pedidos para produtos).
+O MongoDB é o único que aceita aninhamento: uma chave cujo valor é outro mapa de colunas
+produz um subdocumento. Na Listagem~\ref{lst:mongo-import}, \texttt{category} e
+\texttt{stock} não são colunas do CSV; elas agrupam outras colunas em dois subdocumentos de
+cada documento \texttt{product\_catalog}.
 
-\textbf{MongoDB.} As entidades são coleções, e o MongoDB é o único SGBD que aceita
-\textbf{aninhamento} em \texttt{columns}: uma chave cujo valor é um novo mapa de colunas
-produz um subdocumento, sem nenhum campo adicional. Na Listagem~\ref{lst:mongo-import}, as
-chaves \texttt{category} e \texttt{stock} não são colunas do CSV, e sim agrupam outras
-colunas em dois subdocumentos de cada documento \texttt{product\_catalog}.
-
-\begin{lstlisting}[style=jsonstyle,caption={Fragmento de importação MongoDB com subdocumentos.},label={lst:mongo-import}]
-"mongodb": {
-  "entities": {
-    "product_catalog": {
-      "source": "stock",
-      "columns": {
-        "product_id":   {},
-        "product_name": {},
-        ...
-        "category": {
-          "category_id": {},
-          "category_name": {}
-        },
-        "stock": {
-          "quantity_available": {},
-          "last_restock_date": {}
-        }
-      }
-    },
-    ...
+\begin{lstlisting}[style=jsonstyle,caption={Entidade do MongoDB com subdocumentos.},label={lst:mongo-import}]
+"product_catalog": {
+  "source": "stock",
+  "columns": {
+    "product_id": {}, "product_name": {}, ...
+    "category": { "category_id": {}, "category_name": {} },
+    "stock":    { "quantity_available": {}, "last_restock_date": {} }
   }
 }
 \end{lstlisting}
 
-As reticências omitem as demais colunas cadastrais do produto (variante, marca,
-descrição, imagem e preço), mapeadas da mesma forma que \texttt{product\_id} e
-\texttt{product\_name}, e a segunda coleção do bloco, \texttt{orders}, já apresentada na
-Listagem~\ref{lst:each-orders}.
+No Cassandra, a chave primária é dada por \texttt{cassandra\_partition}, as colunas da chave
+de partição, e \texttt{cassandra\_cluster}, as colunas de agrupamento. A partição é
+obrigatória, porque a linguagem CQL exige ao menos uma coluna de partição; o JSON Schema não a
+exige, mas a etapa 3 de validação recusa uma entidade sem ela antes de ler os dados. A
+Listagem~\ref{lst:cassandra-import} mostra uma entidade que une as quatro fontes em uma tabela
+de eventos, com a pseudo-coluna \texttt{\_source} gravada como \texttt{event\_type}.
 
-\textbf{Apache Cassandra.} As entidades são tabelas com colunas simples, e a chave
-primária é definida por dois campos próprios: \texttt{cassandra\_\allowbreak partition},
-a lista de colunas da chave de partição, e \texttt{cassandra\_\allowbreak cluster}, as
-colunas de agrupamento. A partição é obrigatória, pois a linguagem CQL requer ao menos uma
-coluna de partição na chave primária. O JSON Schema não a exige, mas a etapa 3 de
-validação recusa uma entidade do Cassandra sem \texttt{cassandra\_\allowbreak partition}
-já na conferência dos cabeçalhos, inclusive no \texttt{-{}-dry-run}, antes de gravar
-qualquer dado (Seção~\ref{sec:validacao}). No Cassandra, \texttt{is\_key} não
-participa da chave primária. A Listagem~\ref{lst:cassandra-import} mostra uma entidade
-que \textbf{une} as quatro fontes em uma tabela de eventos.
-
-\begin{lstlisting}[style=jsonstyle,caption={Fragmento de importação Cassandra com união de fontes e chave composta.},label={lst:cassandra-import}]
-"cassandra": {
-  "entities": {
-    "user_activity_log": {
-      "source": ["stock", "purchase", "select_product", "add_to_cart"],
-      "columns": {
-        "user_id":             {},
-        "timestamp":           { "schema_column": "event_time" },
-        "_source":             { "schema_column": "event_type" },
-        "product_id":          {},
-        "order_number":        {},
-        "selected_product_id": {},
-        "shopping_cart_id":    {}
-      },
-      "cassandra_partition": ["user_id"],
-      "cassandra_cluster":   ["timestamp"]
-    }
-  }
-}
-\end{lstlisting}
-
-A pseudo-coluna \texttt{\_source}, que guarda a fonte de cada linha, é gravada na coluna
-\texttt{event\_type}, distinguindo os tipos de evento na tabela; a chave primária é
-formada pelo usuário (partição) e pelo instante do evento (agrupamento).
-
-\textbf{Redis.} Cada entidade gera um conjunto de pares chave-valor e deve ter
-\textbf{exatamente uma} coluna com \texttt{is\_key}: o valor dessa coluna, tal como aparece
-no CSV, torna-se a chave Redis, e os demais campos mapeados compõem o valor, armazenado em
-JSON. Na Listagem~\ref{lst:redis-import}, \texttt{shopping\_cart} declara apenas a chave e
-usa \texttt{auto\_map} para receber as demais colunas da fonte \texttt{add\_to\_cart};
-\texttt{user\_session} usa como chave o identificador do usuário e renomeia
-\texttt{timestamp} para \texttt{last\_seen}, registrando a última navegação de cada
-usuário.
-
-\begin{lstlisting}[style=jsonstyle,caption={Fragmento de importação Redis (cenário exemplo), com mapeamento automático.},label={lst:redis-import}]
-"redis": {
-  "entities": {
-    "shopping_cart": {
-      "source": "add_to_cart",
-      "auto_map": true,
-      "columns": {
-        "shopping_cart_id": { "is_key": true }
-      }
-    },
-    "user_session": {
-      "source": "select_product",
-      "columns": {
-        "user_id":    { "is_key": true },
-        "user_name":  {},
-        "user_email": {},
-        "timestamp":  { "schema_column": "last_seen" }
-      }
-    }
-  }
-}
-\end{lstlisting}
-
-\textbf{Neo4j.} Cada entidade é um rótulo (\textit{label}) de nó e deve ter exatamente uma
-coluna com \texttt{is\_key}, usada para identificar o nó na operação \texttt{MERGE} da
-linguagem Cypher, que só cria o nó se ele ainda não existir. O mapa
-\texttt{relationships} declara arestas: \texttt{from} e \texttt{to} são os rótulos de
-origem e de destino, \texttt{type} é o tipo da aresta e \texttt{columns}, opcional, lista as
-propriedades da aresta. Na Listagem~\ref{lst:neo4j-import}, o nó \texttt{User} lê da fonte
-\texttt{purchase} (os compradores) e o nó \texttt{Product}, da fonte \texttt{stock}; a
-aresta \texttt{PURCHASED} liga cada comprador ao produto comprado, com quantidade, preço e
-nota da avaliação.
-
-\begin{lstlisting}[style=jsonstyle,caption={Fragmento de importação Neo4j (nós e aresta).},label={lst:neo4j-import}]
-"neo4j": {
-  "entities": {
-    "User": {
-      "source": "purchase",
-      "columns": {
-        "user_id":    { "is_key": true },
-        "user_name":  {},
-        "user_email": {}
-      }
-    },
-    "Product": {
-      "source": "stock",
-      "columns": {
-        "product_id":    { "is_key": true },
-        "product_name":  {},
-        "product_brand": {}
-      }
-    }
+\begin{lstlisting}[style=jsonstyle,caption={Entidade do Cassandra com união de fontes e chave composta.},label={lst:cassandra-import}]
+"user_activity_log": {
+  "source": ["stock", "purchase", "select_product", "add_to_cart"],
+  "columns": {
+    "user_id": {}, "timestamp": { "schema_column": "event_time" },
+    "_source": { "schema_column": "event_type" },
+    "product_id": {}, "order_number": {},
+    "selected_product_id": {}, "shopping_cart_id": {}
   },
-  "relationships": {
-    "PURCHASED": {
-      "from": "User",
-      "to":   "Product",
-      "type": "PURCHASED",
-      "columns": {
-        "order_number": { "is_key": true },
-        "quantity":     {},
-        "price":        {},
-        "rating":       {}
-      }
-    }
-  }
+  "cassandra_partition": ["user_id"],
+  "cassandra_cluster":   ["timestamp"]
+}
+\end{lstlisting}
+
+No Redis, cada entidade gera pares chave-valor e deve ter exatamente uma coluna com
+\texttt{is\_key}: o valor dessa coluna vira a chave, e os demais campos compõem o valor,
+gravado em JSON. Na Listagem~\ref{lst:redis-import}, \texttt{shopping\_cart} declara só a
+chave e usa \texttt{auto\_map} para receber as demais colunas da fonte, enquanto
+\texttt{user\_session} guarda a última navegação de cada usuário.
+
+\begin{lstlisting}[style=jsonstyle,caption={Entidades do Redis, uma delas com mapeamento automático.},label={lst:redis-import}]
+"shopping_cart": {
+  "source": "add_to_cart", "auto_map": true,
+  "columns": { "shopping_cart_id": { "is_key": true } }
+},
+"user_session": {
+  "source": "select_product",
+  "columns": { "user_id": { "is_key": true }, "user_name": {}, "user_email": {},
+               "timestamp": { "schema_column": "last_seen" } }
+}
+\end{lstlisting}
+
+No Neo4j, cada entidade é um rótulo de nó e deve ter exatamente uma coluna com
+\texttt{is\_key}, usada pelo \texttt{MERGE} do Cypher para criar o nó só se ele ainda não
+existir. O mapa \texttt{relationships} declara arestas: \texttt{from} e \texttt{to} são os
+rótulos de origem e de destino, \texttt{type} é o tipo da aresta e \texttt{columns} lista as
+suas propriedades. Na Listagem~\ref{lst:neo4j-import}, a aresta \texttt{PURCHASED} liga cada
+comprador ao produto comprado.
+
+\begin{lstlisting}[style=jsonstyle,caption={Nós e aresta do Neo4j.},label={lst:neo4j-import}]
+"entities": {
+  "User":    { "source": "purchase",
+               "columns": { "user_id": { "is_key": true }, "user_name": {}, ... } },
+  "Product": { "source": "stock",
+               "columns": { "product_id": { "is_key": true }, "product_name": {}, ... } }
+},
+"relationships": {
+  "PURCHASED": { "from": "User", "to": "Product", "type": "PURCHASED",
+    "columns": { "order_number": { "is_key": true }, "quantity": {}, "price": {},
+                 "rating": {} } }
 }
 \end{lstlisting}
 
 \subsection{O Arquivo de Conexão}
 \label{sec:arquivo-conexao}
 
-O arquivo de conexão diz \textit{onde} alcançar cada SGBD. A Figura~\ref{fig:dbms-schema}
-mostra a estrutura do seu schema, também com
-os campos obrigatórios marcados com asterisco: a raiz, um bloco por SGBD e, dentro de cada
-bloco, os parâmetros de acesso. A Tabela~\ref{tab:partes-conexao} resume a finalidade de
-cada parte.
+O arquivo de conexão diz onde alcançar cada SGBD. A Figura~\ref{fig:dbms-schema} mostra a
+estrutura do seu schema: a raiz, com o campo obrigatório \texttt{version}, e um bloco por
+SGBD, com o descritor obrigatório \texttt{connection}, o campo \texttt{schema}, só no
+PostgreSQL, e o descritor opcional \texttt{start}. Todo SGBD que aparece no arquivo de
+importação precisa ter o seu bloco aqui. A Listagem~\ref{lst:conexao-exemplo} mostra o início
+do arquivo do cenário exemplo.
 
-\begin{table}[H]
-  \caption{Partes do arquivo de conexão.}
-  \label{tab:partes-conexao}
+\begin{figure}[H]
   \centering
-  \setlength{\tabcolsep}{4pt}
-  \begin{tabular}{>{\raggedright\arraybackslash\ttfamily}p{3.5cm} >{\raggedright\arraybackslash}p{2.6cm} >{\raggedright\arraybackslash}p{4.6cm} >{\raggedright\arraybackslash}p{3.6cm}}
-    \toprule
-    \normalfont\textbf{Parte} & \textbf{Onde} & \textbf{Finalidade} & \textbf{Obrigatória?} \\
-    \midrule
-    version & raiz & versão do formato do arquivo (atualmente, 1) & sim \\
-    postgres, mongodb, cassandra, redis, neo4j & raiz & dar acesso a um SGBD & sim; ao menos os SGBDs de destino \\
-    connection & bloco de SGBD & parâmetros de acesso & sim \\
-    schema & bloco PostgreSQL & schema de destino das tabelas & não; padrão: \texttt{public} \\
-    start & bloco de SGBD & como iniciar o SGBD & não \\
-    \bottomrule
-  \end{tabular}
-  \par\vspace{4pt}
-  {\footnotesize Fonte: Elaborado pelo autor (2026).}
-\end{table}
-
-Como no arquivo de importação, os blocos de SGBD são obrigatórios na tabela, mas não na
-figura: o JSON Schema exige apenas \texttt{version}, e a exigência de que cada SGBD destino
-tenha o seu bloco é conferida na segunda etapa de validação (Seção~\ref{sec:validacao}).
-A Listagem~\ref{lst:conexao-exemplo} mostra o início do arquivo de conexão do cenário
-exemplo, com os blocos do PostgreSQL e do MongoDB. As reticências marcam os descritores
-\texttt{start}, tratados na Seção~\ref{sec:inicializacao-sgbds}, e os blocos dos demais
-SGBDs; o arquivo completo está no Apêndice~\ref{ap:config}.
-
-\begin{lstlisting}[style=jsonstyle,caption={Início do arquivo de conexão do cenário exemplo (\texttt{dbms\_config.json}).},label={lst:conexao-exemplo}]
-{
-  "version": 1,
-  "postgres": {
-    "connection": {
-      "host": "127.0.0.1", "port": 5432,
-      "database": "ecommerce",
-      "user": "postgres", "password": "postgres"
-    },
-    "schema": "public",
-    ...
-  },
-  "mongodb": {
-    "connection": {
-      "uri": "mongodb://127.0.0.1:27017",
-      "database": "ecommerce"
-    },
-    ...
-  },
-  ...
-}
-\end{lstlisting}
-
-\begin{figure}[tbp]
-  \centering
-  \includegraphics[width=0.85\textwidth]{images/figure9-dbms-schema}
+  \includegraphics[width=0.75\textwidth]{images/figure9-dbms-schema}
   \caption{Estrutura do JSON Schema de conexão (\texttt{dbms\_config}).}
   \label{fig:dbms-schema}
   \par\vspace{4pt}
   {\footnotesize Fonte: Elaborado pelo autor (2026).}
 \end{figure}
 
-\subsubsection{Raiz e blocos de SGBD}
+\begin{lstlisting}[style=jsonstyle,caption={Início do arquivo de conexão do cenário exemplo (\texttt{dbms\_config.json}).},label={lst:conexao-exemplo}]
+{
+  "version": 1,
+  "postgres": {
+    "connection": { "host": "127.0.0.1", "port": 5432, "database": "ecommerce",
+                    "user": "postgres", "password": "postgres" },
+    "schema": "public",
+    ...
+  },
+  "mongodb": {
+    "connection": { "uri": "mongodb://127.0.0.1:27017", "database": "ecommerce" },
+    ...
+  },
+  ...
+}
+\end{lstlisting}
 
-A raiz exige o campo \texttt{version} e aceita um bloco por SGBD; como no arquivo de
-importação, chaves desconhecidas são rejeitadas. Todo SGBD que aparece no arquivo de
-importação precisa ter o seu bloco aqui; caso contrário, a importação é recusada antes de
-começar (Seção~\ref{sec:validacao}). Cada bloco presente deve conter o descritor
-\texttt{connection}.
-
-\subsubsection{Parâmetros de conexão}
-
-Os campos de \texttt{connection} dependem do SGBD, pois seguem os parâmetros do
-\textit{driver} de cada um. A Tabela~\ref{tab:conexao-sgbd} lista esses campos, os
-obrigatórios e os valores usados quando um campo opcional é omitido.
-
-\begin{table}[htbp]
-  \caption{Campos do descritor \texttt{connection} por SGBD.}
-  \label{tab:conexao-sgbd}
-  \centering
-  \setlength{\tabcolsep}{4pt}
-  \begin{tabular}{l >{\raggedright\arraybackslash\ttfamily}p{4.4cm} >{\raggedright\arraybackslash\ttfamily}p{2.8cm} >{\raggedright\arraybackslash}p{4.8cm}}
-    \toprule
-    \textbf{SGBD} & \normalfont\textbf{Campos} & \normalfont\textbf{Obrigatórios} & \textbf{Padrões} \\
-    \midrule
-    PostgreSQL & host, port, database, user, password & \normalfont --- & \texttt{127.0.0.1}, \texttt{5432}, \texttt{postgres}, \texttt{postgres}, senha vazia \\
-    MongoDB & uri, database & uri, database & --- \\
-    Cassandra & hosts, port, keyspace, protocol\_version, request\_timeout & hosts, keyspace & porta \texttt{9042}; \texttt{request\_timeout} de 30 s; protocolo negociado pelo \textit{driver} \\
-    Redis & host, port, db, password & \normalfont --- & \texttt{127.0.0.1}, \texttt{6379}, \texttt{0}, sem senha \\
-    Neo4j & uri, user, password, database & uri, user, password & \texttt{database}: o banco padrão do servidor \\
-    \bottomrule
-  \end{tabular}
-  \par\vspace{4pt}
-  {\footnotesize Fonte: Elaborado pelo autor (2026).}
-\end{table}
-
-No MongoDB e no Neo4j, o endereço é uma URI no formato do respectivo \textit{driver}
-(\texttt{mongodb://...} e \texttt{bolt://...}). A URI do MongoDB pode incluir usuário e
-senha; no Neo4j, as credenciais vão nos campos \texttt{user} e \texttt{password}. No
-Cassandra, \texttt{hosts} é uma lista, pois um \textit{cluster} pode ter vários nós, e
-\texttt{request\_timeout} é o tempo máximo, em segundos, de cada requisição.
+Os campos de \texttt{connection} seguem os parâmetros do \textit{driver} de cada SGBD: no
+PostgreSQL e no Redis, host, porta, banco e credenciais, todos com valores padrão; no MongoDB
+e no Neo4j, uma URI (\texttt{mongodb://} ou \texttt{bolt://}); no Cassandra, a lista de nós
+(\texttt{hosts}) e o \textit{keyspace}. O Apêndice~\ref{ap:config} traz o arquivo completo.
 
 \subsubsection{Inicialização dos SGBDs}
 \label{sec:inicializacao-sgbds}
 
-O descritor \texttt{connection} diz \textit{onde} alcançar cada SGBD, mas não o que fazer
-quando ele não responde. Para esse caso, cada bloco de SGBD aceita um descritor opcional
-\texttt{start}, que registra \textit{como} iniciá-lo, em uma de duas formas mutuamente
-exclusivas: \texttt{command}, uma linha de comando para um SGBD instalado na própria
-máquina, ou \texttt{compose}, que indica um arquivo do Docker Compose e o serviço
-correspondente. A ferramenta \textbf{nunca executa} esse comando: ela o exibe, pronto
-para ser copiado para um terminal, quando a verificação descrita na
-Seção~\ref{sec:verificacao-sgbds} encontra o SGBD fora do ar. A escolha é deliberada:
-iniciar um serviço do sistema operacional costuma exigir privilégios de administrador,
-que a ferramenta não tem nem deve pedir. A Listagem~\ref{lst:start-windows} mostra dois
-blocos do arquivo de conexão de exemplo para Windows, um em cada forma.
-
-\begin{lstlisting}[style=jsonstyle,caption={Descritores \texttt{start} nas duas formas (\texttt{dbms\_config\_windows.json}).},label={lst:start-windows}]
-"postgres": {
-  "connection": { ... },
-  "schema": "public",
-  "start": { "command": "net start postgresql-x64-16" }
-},
-"cassandra": {
-  "connection": { ... },
-  "start": {
-    "compose": {
-      "file":    "../../docker-compose.yml",
-      "service": "cassandra"
-    }
-  }
-}
-\end{lstlisting}
-
-Na listagem, o conteúdo dos descritores \texttt{connection}, igual ao do arquivo
-reproduzido no Apêndice~\ref{ap:config}, foi omitido. O PostgreSQL, instalado como
-serviço do Windows, é iniciado por \texttt{net start}; o
-Apache Cassandra, que não roda nativamente no Windows, é descrito por um serviço do
-Docker Compose, cujo arquivo tem caminho relativo à pasta do próprio arquivo de
-conexão. O cenário exemplo traz três arquivos de conexão com as mesmas conexões e
-descritores \texttt{start} distintos: \texttt{dbms\_config.json}, todo em Docker
-Compose; \texttt{dbms\_config\_windows.json}, com serviços do Windows; e
-\texttt{dbms\_config\_linux.json}, com o \texttt{systemctl}. Como os nomes de serviço
-dependem de cada instalação, os comandos desses arquivos são exemplos a ajustar.
+O descritor opcional \texttt{start} registra como iniciar um SGBD que não responde, de uma de
+duas formas: \texttt{command}, uma linha de comando para um SGBD instalado na máquina, como
+\texttt{net start postgresql-x64-16}, ou \texttt{compose}, um arquivo do Docker Compose e o
+serviço correspondente. A ferramenta nunca executa esse comando, porque iniciar um serviço do
+sistema costuma exigir privilégios de administrador. Ela o mostra, pronto para ser copiado,
+quando a verificação da Seção~\ref{sec:verificacao-sgbds} encontra o SGBD fora do ar. O
+cenário exemplo traz três arquivos de conexão, com as mesmas conexões e descritores
+\texttt{start} para Docker Compose, para serviços do Windows e para o \texttt{systemctl} do
+Linux.
 
 \subsection{As Três Etapas de Validação}
 \label{sec:validacao}
 
-Antes de gravar qualquer dado, a ferramenta confere as entradas em três \textbf{etapas de
-validação}, mostradas na Figura~\ref{fig:config-pipeline}. Cada etapa só começa se a
-anterior passou, e qualquer problema encerra a execução com código de saída 1, sem gravar
-nada em nenhum SGBD.
+Antes de gravar, a ferramenta confere as entradas em três etapas de validação, mostradas na
+Figura~\ref{fig:config-pipeline}. Cada etapa só começa se a anterior passou, e qualquer
+problema encerra a execução com erro, sem gravar nada em nenhum SGBD.
 
 \begin{figure}[H]
   \centering
@@ -890,56 +699,56 @@ nada em nenhum SGBD.
   {\footnotesize Fonte: Elaborado pelo autor (2026).}
 \end{figure}
 
-A \textbf{etapa 1 de validação} confere cada arquivo de configuração contra o seu JSON
-Schema (Apêndice~\ref{ap:schemas}): a sintaxe JSON, os tipos dos valores, os campos
-obrigatórios e as chaves permitidas. A mensagem de erro indica o caminho do campo
-recusado, como \texttt{\$.sources.stock}. Um erro em qualquer dos dois arquivos é
-apontado antes de qualquer CSV ser aberto.
+A etapa 1 confere cada arquivo contra o seu JSON Schema: a sintaxe JSON, os tipos dos
+valores, os campos obrigatórios e as chaves permitidas. A mensagem de erro indica o caminho
+do campo recusado, como \texttt{\$.sources.stock}. A etapa 2 confere a consistência entre os
+dois arquivos: todo SGBD do arquivo de importação precisa estar no arquivo de conexão, e
+precisa restar ao menos um SGBD de destino depois da opção \texttt{-{}-only}.
 
-A \textbf{etapa 2 de validação} confere a consistência entre os dois arquivos: todo SGBD
-que tem um bloco no arquivo de importação precisa estar declarado no arquivo de conexão,
-e precisa restar ao menos um SGBD destino depois de aplicada a opção \texttt{-{}-only}.
+A etapa 3 confronta o mapeamento com os CSVs, em duas partes. A primeira olha só os
+cabeçalhos: se os arquivos existem e têm as colunas citadas, se os SGBDs de modelo plano
+(todos, exceto o MongoDB) não recebem colunas aninhadas, se cada entidade do Cassandra declara
+a partição, se os filtros são coerentes e se as chaves estrangeiras e as arestas ligam
+entidades válidas. A segunda olha os dados. A leitura de inferência fixa o tipo de cada coluna
+(Seção~\ref{sec:colunas}), e a leitura de validação passa cada linha pelo mesmo código da
+gravação (filtros, divisão por \texttt{each}, conversão de tipos e montagem dos registros de
+cada SGBD), com a escrita trocada por conferências. Ela aponta os valores que não convertem
+para o tipo da coluna, os que o \texttt{db\_type} declarado recusaria, como um inteiro grande
+demais, as chaves vazias e as referências pendentes, isto é, chaves estrangeiras e arestas
+que apontam para uma chave ausente da entidade de destino. Cada tipo de problema é relatado
+com o número de ocorrências e até cinco exemplos, com arquivo, linha, coluna e valor.
 
-A \textbf{etapa 3 de validação} confronta o mapeamento com os CSVs, em duas partes. A
-primeira olha só os \textbf{cabeçalhos}: confere se os arquivos existem e se as colunas
-citadas no mapeamento estão neles, se os SGBDs de modelo plano (todos, exceto o MongoDB)
-não recebem colunas aninhadas, se cada entidade do Cassandra declara a sua partição e se
-as colunas de partição e de agrupamento existem, se os filtros são coerentes e se as chaves estrangeiras do PostgreSQL e as
-arestas do Neo4j ligam entidades válidas, nenhuma delas dividida por \texttt{each}.
+Para conferir as referências pendentes sem guardar as linhas, a leitura de validação monta,
+para cada relacionamento declarado (no Neo4j, para cada rótulo ligado por arestas), o conjunto
+das chaves da entidade referenciada. No
+PostgreSQL, ao passar pelas linhas da tabela de destino de uma chave estrangeira, a ferramenta
+acrescenta ao conjunto cada valor distinto da coluna referenciada, já na forma em que o tipo
+da coluna o guardaria, para que os valores sejam comparados como o PostgreSQL os compararia:
+em uma coluna \texttt{NUMERIC(14,2)}, por exemplo, \texttt{7} e \texttt{7.001} viram o mesmo
+\texttt{7.00}. Ao passar pelas linhas da tabela de origem, guarda cada valor
+distinto da chave estrangeira, com o arquivo e a linha em que apareceu primeiro. A comparação
+entre os dois só é feita no fim da leitura, e por isso a ordem das fontes não importa: uma
+tabela filha pode aparecer antes da tabela mãe. Cada valor da chave estrangeira ausente do
+conjunto é uma referência pendente, relatada com aquela primeira ocorrência. Uma chave
+estrangeira vazia não aponta para nada e não é conferida.
 
-A segunda parte olha os \textbf{dados}. Depois da verificação dos SGBDs destino
-(Seção~\ref{sec:verificacao-sgbds}), omitida no \texttt{-{}-dry-run}, a ferramenta lê
-os CSVs duas vezes, em blocos. A \textbf{leitura de inferência} percorre cada arquivo
-inteiro e fixa o tipo de cada coluna (Seção~\ref{sec:colunas}); nela, uma entidade do modo
-combinado cuja fonte não aparece na coluna de origem do arquivo é recusada. A
-\textbf{leitura de validação} passa cada linha pelo mesmo código da gravação --- filtros,
-divisão por \texttt{each}, conversão de tipos e montagem dos registros de cada SGBD ---,
-com a escrita trocada por conferências, e aponta:
+No Neo4j, as arestas só são criadas depois de todos os nós, e a conferência segue a mesma
+ordem. Na leitura dos nós, a ferramenta guarda as chaves distintas de cada rótulo que alguma
+aresta liga. Depois, na leitura das fontes das arestas, confere cada linha que tem as duas
+pontas preenchidas: se uma das pontas não está entre as chaves do seu rótulo, a aresta é uma
+referência pendente, porque a gravação não acharia o nó e não a criaria. Nos dois SGBDs, os
+conjuntos guardam só valores distintos, e a memória que ocupam depende do número de chaves
+distintas.
 
-\begin{itemize}
-  \item valor que não converte para o tipo da sua coluna;
-  \item valor que o \texttt{db\_type} declarado recusaria, como um inteiro grande demais
-  para a coluna;
-  \item chave vazia;
-  \item referência pendente: uma chave estrangeira do PostgreSQL ou uma aresta do Neo4j
-  que aponta para uma chave ausente da entidade de destino.
-\end{itemize}
-
-Cada tipo de problema é relatado com o número de ocorrências e até cinco exemplos, cada um
-com arquivo, linha, coluna e valor. A Figura~\ref{fig:import-example}, na
-Seção~\ref{sec:algoritmo}, acompanha esse caminho no cenário exemplo e mostra um problema
-de cada tipo. As etapas de validação não cobrem falhas que só aparecem durante a gravação,
-como a queda de um SGBD no meio da carga; nesse caso, a execução também termina com
-código 1, informando os SGBDs já gravados, e o que foi gravado permanece.
+As etapas de validação não cobrem as falhas que só aparecem na gravação, como a queda de um
+SGBD no meio da carga. Nesse caso, a execução termina com erro, informa os SGBDs já gravados,
+e o que foi gravado permanece.
 
 \section{Fluxo de Execução da Importação}
 \label{sec:algoritmo}
 
-Definidos o formato de configuração e as etapas de validação, esta seção descreve como a
-ferramenta executa a importação, desde o comando apresentado na
-seção~\ref{sec:visao-geral} até a gravação em cada SGBD destino. A
-Figura~\ref{fig:import-algorithm} mostra os passos do fluxo de execução, explicados a
-seguir; a seção~\ref{sec:exemplo-linha} acompanha esses passos no cenário exemplo.
+A Figura~\ref{fig:import-algorithm} mostra os passos de uma importação, desde o comando até
+a gravação em cada SGBD.
 
 \begin{figure}[H]
   \centering
@@ -950,136 +759,47 @@ seguir; a seção~\ref{sec:exemplo-linha} acompanha esses passos no cenário exe
   {\footnotesize Fonte: Elaborado pelo autor (2026).}
 \end{figure}
 
-A execução parte da \textbf{entrada} fornecida na linha de comando: os caminhos dos dois
-arquivos JSON de configuração, eventuais sobrescritas de fonte (\texttt{-{}-source}) e as
-opções \texttt{-{}-dry-run}, \texttt{-{}-only}, \texttt{-{}-chunk-size} e
-\texttt{-{}-batch-size}, descritas na seção~\ref{sec:visao-geral}.
+No passo 1, os dois arquivos de configuração passam pelas etapas 1 e 2 de validação e são
+reunidos em um plano de importação. No passo 2, a ferramenta lê só o cabeçalho de cada CSV e
+aplica a primeira parte da etapa 3. No passo 3, verifica se os SGBDs de destino respondem
+(Seção~\ref{sec:verificacao-sgbds}); a simulação pula esse passo. No passo 4, a leitura de
+inferência percorre cada CSV inteiro, em blocos, e fixa o tipo de cada coluna; com os tipos
+fixados, cada entidade é ligada à sua fonte e o mapeamento de colunas é expandido. No passo 5,
+a leitura de validação percorre os CSVs de novo, uma só vez para todos os SGBDs, e aplica a
+segunda parte da etapa 3. Na simulação, a execução termina aqui, com a contagem das linhas que
+cada entidade receberia.
 
-No \textbf{passo 1}, os dois arquivos de configuração são carregados e passam pelas
-etapas 1 e 2 de validação (seção~\ref{sec:validacao}); em seguida, são mesclados em uma
-estrutura única de execução, com o mapeamento e a conexão de cada SGBD destino.
-
-No \textbf{passo 2}, a ferramenta lê apenas o cabeçalho de cada CSV declarado no bloco
-\texttt{sources} e aplica a primeira parte da etapa 3 de validação, sobre os cabeçalhos.
-
-No \textbf{passo 3}, em uma importação real, verificam-se os SGBDs destino, como detalha
-a Seção~\ref{sec:verificacao-sgbds}: se algum deles não responder, a execução termina
-antes da leitura dos dados, com a indicação de como iniciá-lo. O \texttt{-{}-dry-run}
-pula este passo, pois não se conecta a nenhum SGBD.
-
-No \textbf{passo 4}, a \textbf{leitura de inferência} percorre cada CSV inteiro, em
-blocos cujo tamanho em memória é dado por \texttt{-{}-chunk-size}, e fixa o tipo de cada
-coluna (seção~\ref{sec:colunas}). Os valores são lidos como texto, preservando o conteúdo
-original do arquivo e evitando conversões prematuras de tipo (por exemplo, em datas com
-fuso horário). Quando a fonte é combinada, a sua primeira coluna indica a origem de cada
-linha, e cada valor distinto dá nome a uma fonte derivada; a pseudo-coluna
-\texttt{\_source} é preenchida nos dois modos. Com os tipos fixados, a ferramenta
-\textbf{vincula} cada entidade à sua fonte --- nome único, união de fontes ou vínculo
-pelo nome --- e expande o mapeamento de colunas (manual, automático ou híbrido).
-
-No \textbf{passo 5}, a \textbf{leitura de validação} percorre os CSVs mais uma vez e
-passa cada linha pelo mesmo tratamento da gravação, descrito a seguir, com a escrita
-trocada pela segunda parte da etapa 3 de validação. Uma só leitura atende a todos os SGBDs
-destino. Qualquer problema encerra a execução sem que nada seja gravado; no
-\texttt{-{}-dry-run}, a execução termina neste passo, com a contagem das linhas que cada
-entidade receberia.
-
-Os passos 6 a 9 compõem a \textbf{gravação}, que percorre os SGBDs destino um de cada
-vez. No \textbf{passo 7}, a ferramenta conecta-se ao SGBD e o prepara, criando as
-estruturas que ainda não existem, como descreve a seção~\ref{sec:visao-geral}. No
-\textbf{passo 8}, lê de novo, em blocos, apenas as fontes usadas pelas entidades desse
-SGBD e trata cada bloco da seguinte forma.
-
-Primeiro, a ferramenta \textbf{aplica os filtros} declarados, quando houver ---
-operação que corresponde à \textit{seleção} da álgebra relacional: apenas as linhas que
-satisfazem os predicados participam da entidade. Havendo filtro com o operador
-\texttt{each}, a entidade é ainda \textbf{particionada} pelos valores distintos da coluna
-indicada, um particionamento horizontal em que cada valor dá origem a um alvo próprio.
-Em seguida, os valores são convertidos para os tipos nativos fixados no passo 4.
-
-Depois, cada linha selecionada é \textbf{transformada} na estrutura do modelo de dados de
-destino, segundo os conceitos revisados no capítulo~2. Para os SGBDs de organização
-tabular (o relacional PostgreSQL e o colunar Cassandra), a transformação combina operações
-também descritas pela álgebra relacional: \textit{projeção} (somente as colunas mapeadas em
-\texttt{columns} são mantidas) e \textit{renomeação} (aplicação de \texttt{schema\_column});
-no PostgreSQL, também a \textit{eliminação de duplicatas} com base nas colunas de chave
-(\texttt{is\_key}). No Cassandra, cuja chave vem de \texttt{cassandra\_partition} e
-\texttt{cassandra\_cluster}, uma linha com chave já existente substitui a anterior; a
-seção~\ref{sec:exemplo-uso} detalha o tratamento de duplicatas em cada SGBD. Para o modelo de documentos
-(MongoDB), os valores da linha são agregados em um documento cuja hierarquia reproduz o
-aninhamento declarado em \texttt{columns}, na representação desnormalizada característica
-desse modelo. Para o modelo chave-valor (Redis), cada linha dá origem a um par em que a
-chave é o valor da coluna marcada com \texttt{is\_key} e o valor é a representação
-textual (JSON) dos demais campos mapeados. Para o modelo de grafo (Neo4j), cada linha dá
-origem a um nó com as propriedades mapeadas; na sequência, as arestas declaradas em
-\texttt{relationships} conectam os nós criados, com semântica de mesclagem --- a aresta
-só é criada se ainda não existir, evitando duplicação quando a mesma relação aparece em
-várias linhas. Por fim, os registros são \textbf{gravados em lotes} de até
-\texttt{-{}-batch-size} linhas, pela operação de escrita própria de cada tecnologia.
-
-No \textbf{passo 9}, a ferramenta fecha a conexão com o SGBD; no PostgreSQL, recria
-antes as chaves estrangeiras removidas no passo 7. Concluídos todos os SGBDs destino, a
-\textbf{saída} da execução é um relatório com as contagens de linhas enviadas, por
-entidade e por SGBD e as métricas de cada fase (seção~\ref{sec:observabilidade}), que
-permite conferir o resultado da carga.
+Os passos 6 a 9 compõem a gravação, que trata um SGBD de cada vez. No passo 7, a ferramenta
+conecta-se ao SGBD e cria as estruturas que ainda não existem: no PostgreSQL, as tabelas,
+das quais remove as chaves estrangeiras declaradas, recriadas ao fim da carga, porque uma
+tabela filha pode receber linhas antes da tabela mãe; no Cassandra, o \textit{keyspace} e as tabelas; no Neo4j, as restrições
+de unicidade sobre a chave de cada rótulo. O MongoDB e o Redis não exigem estrutura prévia. No
+passo 8, a ferramenta relê, em blocos, as fontes usadas por esse SGBD. Em cada bloco, aplica os
+filtros, o que corresponde à seleção da álgebra relacional, e divide as entidades com
+\texttt{each}, um particionamento horizontal; converte os valores aos tipos fixados no passo
+4; transforma cada linha na estrutura do modelo de destino; e grava os registros em lotes. Nos
+SGBDs tabulares, a transformação é uma projeção (só as colunas mapeadas) com renomeação
+(\texttt{schema\_column}); no MongoDB, a linha vira um documento com o aninhamento declarado;
+no Redis, um par chave-valor; e no Neo4j, um nó, ligado depois pelas arestas declaradas, com
+\texttt{MERGE} para não duplicar nós e arestas. No passo 9, a conexão é fechada, e o
+PostgreSQL recebe de volta as chaves estrangeiras. Ao fim, a ferramenta mostra as contagens de
+linhas por entidade e as métricas de cada fase (Seção~\ref{sec:observabilidade}).
 
 \subsection{Verificação dos SGBDs}
 \label{sec:verificacao-sgbds}
 
-Antes de ler os dados das fontes, toda importação real verifica se os SGBDs destino ---
-os presentes no arquivo de importação, filtrados por \texttt{-{}-only} --- respondem;
-até esse ponto, só os cabeçalhos dos CSVs foram lidos. A
-verificação abre uma conexão TCP com cada endereço declarado no arquivo de conexão e a
-fecha em seguida, sem autenticar. As sondas correm em paralelo, com limite de dois
-segundos cada, de modo que o tempo total não cresce com o número de SGBDs. Cada SGBD
-termina em um de três estados: \textbf{no ar}, quando algum de seus endereços responde
-(no Cassandra, basta um nó); \textbf{fora do ar}, quando nenhum responde; e
-\textbf{conexão inválida}, quando o próprio \textit{driver} rejeita a configuração, como
-em uma URI com esquema desconhecido. Um único SGBD fora do ar ou com conexão inválida
-\textbf{interrompe} a execução antes da leitura dos dados, o que evita uma carga parcial:
-sem a verificação, os SGBDs anteriores na ordem de importação receberiam dados antes que
-a falha do seguinte fosse descoberta.
-
-Os endereços não são extraídos por um analisador próprio. Para o MongoDB e o Neo4j,
-cuja conexão é descrita por uma URI, a ferramenta constrói o cliente do próprio
-\textit{driver} sem conectar e obtém dele os endereços; assim, uma URI aceita pelo
-\textit{driver} nunca é recusada pela verificação, e uma recusada nunca passa. Para o
-PostgreSQL, seguem-se as regras da biblioteca cliente \texttt{libpq}, inclusive listas
-de hosts e \textit{sockets} Unix.
-
-Quando algum SGBD não responde, a ferramenta mostra, abaixo da tabela de estados, o
-que fazer: para cada descritor \texttt{command}, o próprio comando; para os descritores
-\texttt{compose} de um mesmo arquivo, um único \texttt{docker compose up}; e, para um
-SGBD sem \texttt{start}, uma orientação genérica. A opção \texttt{-{}-check-dbms}, da
-linha de comando da ferramenta (seção~\ref{sec:visao-geral}), executa apenas esse passo e
-encerra, com código de saída zero quando todos os SGBDs respondem e 1 quando algum não
-responde; na interface gráfica, o mesmo passo é disparado pelo botão ``Check DBMSs''
-(seção~\ref{sec:interface-grafica}). A Tabela~\ref{tab:check-dbms} e a Listagem~\ref{lst:check-dbms} reproduzem
-uma verificação feita com o arquivo de conexão de exemplo para Windows, com o MongoDB e
-o Neo4j fora do ar.
-
-\begin{table}[H]
-  \caption{Estados reportados por \texttt{-{}-check-dbms} com dois SGBDs fora do ar.}
-  \label{tab:check-dbms}
-  \centering
-  \begin{tabular}{l l l}
-    \toprule
-    SGBD & Endereço & Estado \\
-    \midrule
-    postgres  & 127.0.0.1:5432  & up   \\
-    mongodb   & 127.0.0.1:27017 & down \\
-    cassandra & 127.0.0.1:9042  & up   \\
-    redis     & 127.0.0.1:6379  & up   \\
-    neo4j     & 127.0.0.1:7687  & down \\
-    \bottomrule
-  \end{tabular}
-  \par\vspace{4pt}
-  {\footnotesize Fonte: Elaborado pelo autor (2026).}
-\end{table}
-
-A Listagem~\ref{lst:check-dbms} mostra os comandos que a ferramenta lista abaixo da
-tabela para iniciar os dois SGBDs fora do ar, retirados dos descritores
-\texttt{start} do arquivo de conexão.
+Antes de ler os dados, toda importação real verifica se os SGBDs de destino respondem. A
+ferramenta abre uma conexão TCP com cada endereço do arquivo de conexão e a fecha em seguida,
+sem autenticar, em paralelo e com limite de dois segundos por endereço. No MongoDB e no
+Neo4j, os endereços vêm do próprio \textit{driver}, construído sem conectar, de modo que uma
+URI aceita pelo \textit{driver} nunca é recusada pela verificação; no PostgreSQL, seguem as
+regras da biblioteca cliente \texttt{libpq}. Um único SGBD fora do ar, ou com uma
+conexão que o \textit{driver} recusa, interrompe a execução antes da leitura dos dados. Sem
+essa verificação, os SGBDs anteriores na ordem de gravação receberiam dados antes de a falha
+do seguinte ser descoberta. Quando algum SGBD não responde, a ferramenta lista, abaixo da
+tabela de estados, os comandos dos descritores \texttt{start}, como na
+Listagem~\ref{lst:check-dbms}, obtida com o MongoDB e o Neo4j fora do ar. A opção
+\texttt{-{}-check-dbms} executa só essa verificação.
 
 \begin{lstlisting}[style=textstyle,caption={Comandos de inicialização mostrados por \texttt{-{}-check-dbms}.},label={lst:check-dbms}]
 To start the DBMS that are down, run in a terminal:
@@ -1088,49 +808,34 @@ To start the DBMS that are down, run in a terminal:
 Service commands (net start, systemctl) may need an administrator terminal or sudo.
 \end{lstlisting}
 
-\subsection{O Cenário Exemplo e os Arquivos de Dados}
+\subsection{O Cenário Exemplo, Passo a Passo}
 \label{sec:exemplo-linha}
 
-Para concretizar o fluxo, esta subseção e a seguinte acompanham as linhas do cenário
-exemplo apresentado na seção~\ref{sec:config-format}
-(Tabela~\ref{tab:eventos-ecommerce}) pelos passos da Figura~\ref{fig:import-algorithm}; a
-execução completa do cenário exemplo é demonstrada na seção~\ref{sec:exemplo-uso}. O
-exemplo adota o modo multifonte, em que cada tipo de evento tem o seu próprio CSV.
-
-A Figura~\ref{fig:import-example} resume o caminho da primeira linha da fonte
-\texttt{stock} por esses passos. À esquerda, as etapas de validação e as leituras de
-inferência e de validação, com os tipos que a leitura de inferência fixou para algumas
-colunas; à direita, acima, as entidades em que essa linha é gravada. À direita, abaixo,
-aparecem três problemas que a leitura de validação recusa, provocados de propósito em
+A Figura~\ref{fig:import-example} acompanha a primeira linha da fonte \texttt{stock} pelos
+passos do fluxo, no modo multifonte. À esquerda, estão as etapas de validação e as leituras,
+com os tipos que a leitura de inferência fixou para algumas colunas; à direita, as entidades
+em que a linha é gravada e três problemas que a leitura de validação recusa, provocados em
 cópias alteradas dos arquivos: uma data inválida em \texttt{purchase}, um
-\texttt{product\_id} vazio em \texttt{stock} e um \texttt{product\_id} de
-\texttt{purchase} sem produto correspondente em \texttt{stock}. Em cada um deles, a
-execução termina com código 1 e a mensagem \texttt{nothing was written}.
+\texttt{product\_id} vazio em \texttt{stock} e um produto comprado que não existe no estoque.
+Em cada caso, a execução termina com a mensagem \texttt{nothing was written}.
 
 \begin{figure}[H]
   \centering
-  \includegraphics[width=12.5cm]{images/figure11b-import-example}
+  \includegraphics[width=12cm]{images/figure11b-import-example}
   \caption{Caminho da primeira linha de \texttt{stock} no cenário exemplo, com três problemas induzidos em cópias alteradas dos arquivos.}
   \label{fig:import-example}
   \par\vspace{4pt}
   {\footnotesize Fonte: Elaborado pelo autor (2026), a partir de execuções reais da ferramenta.}
 \end{figure}
 
-A Tabela~\ref{tab:csv-stock} apresenta as oito linhas da fonte \texttt{stock}
-(\texttt{ecommerce\_stock.csv}), que servem de fio condutor do exemplo. Para caber na
-página, a tabela resume as colunas de identificação, cujos valores seguem padrões
-regulares no arquivo: o produto \texttt{Product}$N$ tem \texttt{product\_id} $N$ e
-pertence à categoria \texttt{Categoria}$N$ (\texttt{category\_id} $N$); o usuário
-\texttt{user}$N$ é identificado por um \texttt{user\_id} alfanumérico
-(por exemplo, \texttt{7fd7eee7-}\allowbreak\texttt{\ldots} para \texttt{user1}), tem e-mail
-\texttt{user}$N$\texttt{@example.com} e um endereço próprio, detalhado no
-Apêndice~\ref{ap:csv}; a descrição e a imagem do produto seguem padrões análogos. Todos
-os eventos de estoque ocorrem em 02/11/2023, e a coluna \texttt{last\_restock\_date}
-repete o instante do próprio evento (Tabela~\ref{tab:csv-stock-completa}, no
-Apêndice~\ref{ap:csv}).
+A Tabela~\ref{tab:csv-stock} apresenta as oito linhas da fonte \texttt{stock}, com as
+colunas de identificação resumidas: o produto \texttt{Product}$N$ tem \texttt{product\_id}
+$N$ e pertence à categoria \texttt{Categoria}$N$; todos os eventos de estoque ocorrem em
+02/11/2023, e a data da última reposição repete o instante do evento. O
+Apêndice~\ref{ap:csv} traz todas as colunas.
 
 \begin{table}[H]
-  \caption{Linhas da fonte \texttt{stock} (\texttt{ecommerce\_stock.csv}, colunas de identificação resumidas; todas as colunas, inclusive \texttt{last\_restock\_date}, estão na Tabela~\ref{tab:csv-stock-completa}).}
+  \caption{Linhas da fonte \texttt{stock}, com as colunas de identificação resumidas.}
   \label{tab:csv-stock}
   \centering
   \begin{tabular}{c l l l l l r r}
@@ -1154,25 +859,12 @@ Apêndice~\ref{ap:csv}).
 \subsection{A Importação em Cada SGBD}
 \label{sec:importacao-sgbds}
 
-Apresentados os arquivos de dados, esta subseção acompanha o percurso dessas linhas pelos
-passos de gravação, SGBD a SGBD. Em cada caso estão em jogo as entradas da ferramenta:
-as linhas da fonte pertinente, o trecho correspondente do arquivo de importação e o
-arquivo de conexão --- trechos reproduzidos nas listagens da
-seção~\ref{sec:config-format} e, na íntegra, no Apêndice~\ref{ap:config}. O que varia
-de um SGBD para outro é a estrutura de dados produzida como saída, apresentada a
-seguir.
-
-\textbf{PostgreSQL.} O arquivo de importação declara quatro entidades
-(Listagem~\ref{lst:pg-import}). A entidade \texttt{inventory} lê da fonte \texttt{stock} e
-projeta quatro colunas, com o \texttt{product\_id} como chave: o resultado é a relação da
-Tabela~\ref{tab:pg-inventory}, criada e gravada no banco \texttt{ecommerce} declarado
-no arquivo de conexão (Listagem~\ref{lst:conexao-exemplo}). As entidades \texttt{categories} e
-\texttt{products} também leem de \texttt{stock} e recebem os oito produtos e as oito
-categorias da fonte, todos distintos; a entidade
-\texttt{orders} lê da fonte \texttt{purchase} (as oito compras). As chaves estrangeiras
-declaradas em \texttt{relationships} ligam produtos a categorias e pedidos a produtos. Como
-a coluna \texttt{price} é declarada \texttt{NUMERIC(14,2)}, o PostgreSQL guarda os preços com
-duas casas decimais (\texttt{50.50} para o \texttt{50.5} do CSV).
+No PostgreSQL, a entidade \texttt{inventory} lê da fonte \texttt{stock} e projeta quatro
+colunas, com \texttt{product\_id} como chave, o que resulta na relação da
+Tabela~\ref{tab:pg-inventory}. As entidades \texttt{categories} e \texttt{products} também
+leem de \texttt{stock}, e \texttt{orders} lê as oito compras de \texttt{purchase}; as chaves
+estrangeiras ligam produtos a categorias e pedidos a produtos. Como \texttt{price} é
+declarada \texttt{NUMERIC(14,2)}, os preços ficam com duas casas decimais.
 
 \begin{table}[H]
   \caption{Relação \texttt{inventory} gravada no PostgreSQL a partir da fonte \texttt{stock}.}
@@ -1196,49 +888,30 @@ duas casas decimais (\texttt{50.50} para o \texttt{50.5} do CSV).
   {\footnotesize Fonte: Elaborado pelo autor (2026), a partir da tabela gravada.}
 \end{table}
 
-\textbf{MongoDB.} A entidade \texttt{product\_catalog}
-(Listagem~\ref{lst:mongo-import}) também lê da fonte \texttt{stock}, mas grava cada
-linha como um documento cuja hierarquia reproduz o aninhamento declarado em
-\texttt{columns}. A Listagem~\ref{lst:mongo-doc} mostra o documento gerado a partir da
-primeira linha de estoque, tal como lido do MongoDB depois da importação, com a data na
-notação do terminal do MongoDB. Os valores são gravados com os tipos fixados pela leitura de
-inferência: números como números e a data como data, e não como o texto lido do CSV; os
-subdocumentos
-\texttt{category} e \texttt{stock} agrupam, sem repetição de linhas, o que no PostgreSQL
-ficou distribuído em três tabelas ligadas por chaves estrangeiras --- a representação
-desnormalizada característica do modelo de documentos.
+No MongoDB, a entidade \texttt{product\_catalog} grava cada linha de \texttt{stock} como um
+documento com os subdocumentos declarados. A Listagem~\ref{lst:mongo-doc} mostra o documento
+da primeira linha, tal como lido do MongoDB depois da importação: os números foram gravados
+como números e a data como data. O que no PostgreSQL ficou em três tabelas ligadas por chaves
+estrangeiras fica aqui em um só documento, a representação desnormalizada típica desse
+modelo.
 
-\begin{lstlisting}[style=jsonstyle,caption={Documento gerado na coleção \texttt{product\_catalog} para a primeira linha de estoque.},label={lst:mongo-doc}]
+\begin{lstlisting}[style=jsonstyle,caption={Documento gravado na coleção \texttt{product\_catalog} para a primeira linha de estoque.},label={lst:mongo-doc}]
 {
-  "product_id": 2,
-  "product_name": "Product2",
-  "product_variant": "blue",
-  "product_brand": "Microsoft",
-  "product_description": "Description1",
-  "product_image": "https://example.com/image1.jpg",
-  "price": 50.5,
-  "category": {
-    "category_id": 2,
-    "category_name": "Categoria2"
-  },
-  "stock": {
-    "quantity_available": 2,
-    "last_restock_date": ISODate("2023-11-02T03:30:00Z")
-  }
+  "product_id": 2, "product_name": "Product2", "product_variant": "blue",
+  "product_brand": "Microsoft", "product_description": "Description1",
+  "product_image": "https://example.com/image1.jpg", "price": 50.5,
+  "category": { "category_id": 2, "category_name": "Categoria2" },
+  "stock": { "quantity_available": 2,
+             "last_restock_date": ISODate("2023-11-02T03:30:00Z") }
 }
 \end{lstlisting}
 
-\textbf{Cassandra.} A entidade \texttt{user\_activity\_log}
-(Listagem~\ref{lst:cassandra-import}) une as quatro fontes: os 32 eventos alimentam a
-tabela, com \texttt{timestamp} renomeado para \texttt{event\_time} e a pseudo-coluna
-\texttt{\_source} mapeada para \texttt{event\_type}. A chave primária composta ---
-partição por \texttt{user\_id}, agrupamento por \texttt{timestamp} --- faz com que todos
-os eventos de um mesmo usuário fiquem na mesma partição, ordenados no tempo. A
-Tabela~\ref{tab:cassandra-particao} mostra a partição do usuário \texttt{user1}: os seus
-quatro eventos, um de cada fonte, com as colunas de referência preenchidas conforme a
-origem --- cada fonte preenche apenas o subconjunto de colunas pertinente ao seu evento,
-agora a serviço de uma consulta típica do modelo colunar (``o histórico de atividades de
-um usuário'').
+No Cassandra, a entidade \texttt{user\_activity\_log} une as quatro fontes: os 32 eventos
+alimentam a tabela, com a chave primária formada pelo usuário (partição) e pelo instante
+(agrupamento). Os eventos de um usuário ficam assim na mesma partição, ordenados no tempo, o
+que atende à consulta típica desse modelo, o histórico de um usuário. A
+Tabela~\ref{tab:cassandra-particao} mostra a partição de \texttt{user1}, com um evento de cada
+fonte; cada fonte preenche só as colunas do seu evento.
 
 \begin{table}[H]
   \caption{Partição do usuário \texttt{user1} na tabela \texttt{user\_activity\_log} (Cassandra).}
@@ -1259,500 +932,397 @@ um usuário'').
   {\footnotesize Fonte: Elaborado pelo autor (2026).}
 \end{table}
 
-\textbf{Redis.} As duas entidades desse SGBD (Listagem~\ref{lst:redis-import}) leem de
-fontes distintas: \texttt{shopping\_cart} da fonte \texttt{add\_to\_cart} e
-\texttt{user\_session} da fonte \texttt{select\_product}. Cada linha torna-se um par
-chave-valor: a chave é o valor da coluna marcada com \texttt{is\_key} e o valor é a
-representação textual (JSON) dos demais campos mapeados. A Listagem~\ref{lst:redis-pares}
-mostra os dois pares gerados a partir dos eventos de \texttt{user1}; ao todo, são oito
-carrinhos e oito sessões. Como \texttt{shopping\_cart} usa mapeamento automático, o seu
-valor reúne todas as demais colunas da fonte \texttt{add\_to\_cart}; já
-\texttt{user\_session} mapeia apenas os campos declarados. Note-se que o padrão
-\texttt{user:\ldots:cart} da chave do carrinho vem do próprio CSV (coluna
-\texttt{shopping\_cart\_id}), e não de alguma convenção da ferramenta.
+No Redis, \texttt{shopping\_cart} lê de \texttt{add\_to\_cart} e \texttt{user\_session}, de
+\texttt{select\_product}; cada linha vira um par cuja chave é o valor da coluna marcada com
+\texttt{is\_key} e cujo valor é o JSON dos demais campos. A Listagem~\ref{lst:redis-pares}
+mostra os dois pares de \texttt{user1}. O formato \texttt{user:\ldots:cart} da chave do carrinho
+vem do próprio CSV (coluna \texttt{shopping\_cart\_id}).
 
-\begin{lstlisting}[style=textstyle,caption={Pares chave-valor gerados no Redis a partir dos eventos de \texttt{user1}.},label={lst:redis-pares}]
+\begin{lstlisting}[style=textstyle,caption={Pares chave-valor gravados no Redis a partir dos eventos de \texttt{user1}.},label={lst:redis-pares}]
 chave: user:7fd7eee7-4675-4f56-ad81-108da6cecebc:cart
 valor: {"timestamp": "2023-11-15 15:17:30+00:00", "user_id": "7fd7...",
         "user_name": "user1", "user_email": "user1@example.com",
         "cart_product_id": 3, "cart_quantity": 1}
-
 chave: 7fd7eee7-4675-4f56-ad81-108da6cecebc
 valor: {"user_name": "user1", "user_email": "user1@example.com",
         "last_seen": "2023-11-15 15:09:30+00:00"}
 \end{lstlisting}
 
-\textbf{Neo4j.} As entidades e a aresta da Listagem~\ref{lst:neo4j-import} produzem um
-grafo de propriedades: os oito produtos da fonte \texttt{stock} dão origem aos nós
-\texttt{Product}; os oito compradores da fonte \texttt{purchase} dão origem aos nós
-\texttt{User} e às oito arestas \texttt{PURCHASED}, identificadas pelo número do pedido e
-decoradas com quantidade, preço e nota da avaliação. A semântica de mesclagem garante que
-nós e arestas não se dupliquem quando a mesma chave reaparece. A
-Listagem~\ref{lst:neo4j-grafo} representa, na notação usual de grafos de propriedades, o
-fragmento do grafo derivado da primeira compra (\texttt{ORD1}).
+No Neo4j, os oito produtos de \texttt{stock} viram nós \texttt{Product}, e os oito
+compradores de \texttt{purchase} viram nós \texttt{User} e as arestas \texttt{PURCHASED},
+identificadas pelo número do pedido e com quantidade, preço e nota. A
+Listagem~\ref{lst:neo4j-grafo} mostra o trecho do grafo da primeira compra.
 
-\begin{lstlisting}[style=textstyle,caption={Fragmento do grafo gravado no Neo4j para o pedido \texttt{ORD1}.},label={lst:neo4j-grafo}]
-(:User {user_id: "7fd7eee7-...", user_name: "user1",
-        user_email: "user1@example.com"})
-    -[:PURCHASED {order_number: "ORD1", quantity: 1,
-                  price: 50.5, rating: 2}]->
-(:Product {product_id: 2, product_name: "Product2",
-           product_brand: "Microsoft"})
+\begin{lstlisting}[style=textstyle,caption={Trecho do grafo gravado no Neo4j para o pedido \texttt{ORD1}.},label={lst:neo4j-grafo}]
+(:User {user_id: "7fd7eee7-...", user_name: "user1", user_email: "user1@example.com"})
+  -[:PURCHASED {order_number: "ORD1", quantity: 1, price: 50.5, rating: 2}]->
+(:Product {product_id: 2, product_name: "Product2", product_brand: "Microsoft"})
 \end{lstlisting}
 
-A Tabela~\ref{tab:exemplo-ecommerce} consolida o percurso, tomando por referência a
-primeira linha da fonte \texttt{stock} (Tabela~\ref{tab:csv-stock}, o produto
-\texttt{Product2}): cada célula da coluna ``Saída gravada'' decorre diretamente das
-entidades, do vínculo com a fonte e das \texttt{columns} declaradas no arquivo de
-importação.
-
-\begin{table}[H]
-  \caption{Gravação de uma linha da fonte \texttt{stock} nos diferentes SGBDs.}
-  \label{tab:exemplo-ecommerce}
-  \centering
-  \setlength{\extrarowheight}{8pt}%
-  \begin{tabular}{
-    >{\raggedright\arraybackslash}p{2.15cm}
-    >{\raggedright\arraybackslash}p{3.2cm}
-    >{\raggedright\arraybackslash}p{2.6cm}
-    >{\raggedright\arraybackslash}p{5.3cm}
-  }
-    \toprule
-    \textbf{SGBD} & \textbf{Entidade} & \textbf{Fonte} & \textbf{Saída gravada} \\
-    \midrule
-    PostgreSQL & \texttt{inventory} (a linha também alimenta \texttt{products} e \texttt{categories}) & \texttt{stock} & Linha da Tabela~\ref{tab:pg-inventory}: \texttt{product\_\allowbreak id}, \texttt{quantity\_\allowbreak available}, \texttt{last\_\allowbreak restock\_\allowbreak date}, \texttt{price}. \\
-    MongoDB & \texttt{product\_catalog} & \texttt{stock} & Documento da Listagem~\ref{lst:mongo-doc}, com subdocumentos \texttt{category} e \texttt{stock} aninhados. \\
-    Cassandra & \texttt{user\_\allowbreak activity\_\allowbreak log} & \texttt{stock} $\cup$ demais & Registro com \texttt{timestamp} e \texttt{\_source} renomeados para \texttt{event\_\allowbreak time} e \texttt{event\_\allowbreak type}; chave primária composta \texttt{(user\_\allowbreak id, timestamp)}. \\
-    Redis & --- & --- & As entidades Redis leem de outras fontes; esta linha não alimenta o Redis. \\
-    Neo4j & nó \texttt{Product} & \texttt{stock} & Nó \texttt{:Product} da Listagem~\ref{lst:neo4j-grafo}, identificado por \texttt{product\_\allowbreak id}. \\
-    \bottomrule
-  \end{tabular}
-  \par\vspace{4pt}
-  {\footnotesize Fonte: Elaborado pelo autor (2026).}
-\end{table}
-
-Assim, \textbf{fontes heterogêneas} alimentam destinos igualmente heterogêneos: tabelas
-relacionais, documentos aninhados, \textit{log} colunar com renomeação de colunas e união
-de fontes, pares chave-valor e um grafo de propriedades --- concretizando a persistência
-poliglota descrita no capítulo 2. As contagens observadas neste percurso (oito registros
-por entidade de estoque e 32 no registro de atividades) reaparecem na verificação prévia
-da execução, apresentada a seguir.
-
-\subsection{Exemplo de Uso e Evidência de Execução (Cenário Exemplo)}
+\subsection{Execução do Cenário Exemplo}
 \label{sec:exemplo-uso}
 
-Esta seção demonstra o uso da ferramenta em uma execução completa do cenário exemplo, que
-acompanha o código-fonte. Todos os arquivos de entrada encontram-se no
-diretório \texttt{data/\allowbreak ecommerce/} do repositório da ferramenta: os quatro
-CSVs de fonte (\texttt{ecommerce\_\allowbreak stock.csv},
-\texttt{ecommerce\_\allowbreak purchase.csv},
-\texttt{ecommerce\_\allowbreak select\_product.csv} e
-\texttt{ecommerce\_\allowbreak add\_to\_cart.csv}), com oito linhas cada; o arquivo de
-importação \texttt{import\_config.json}, cujos fragmentos por SGBD foram apresentados nas
-Listagens~\ref{lst:pg-import} a~\ref{lst:neo4j-import}; e o arquivo de conexão
-\texttt{dbms\_config.json}, cujos fragmentos acompanham as mesmas subseções --- ambos
-reproduzidos na íntegra no Apêndice~\ref{ap:config}. Além deles, o arquivo
-\texttt{docker-compose.yml}, na raiz do repositório, define os contêineres dos cinco
-SGBDs usados no exemplo. A execução usa o comando apresentado na
-seção~\ref{sec:visao-geral}, instanciado com esses arquivos:
+Com os arquivos de \texttt{data/\allowbreak ecommerce/}, a simulação do cenário exemplo é
+executada com o comando a seguir.
 
 \begin{lstlisting}[style=bashstyle]
-python -m polyglotimportcsv \
-  --config data/ecommerce/import_config.json \
-  --dbms-config data/ecommerce/dbms_config.json \
-  --dry-run
+python -m polyglotimportcsv --config data/ecommerce/import_config.json \
+  --dbms-config data/ecommerce/dbms_config.json --dry-run
 \end{lstlisting}
 
-Com a opção \texttt{-{}-dry-run}, a ferramenta executa os passos 1, 2, 4 e 5 da
-Figura~\ref{fig:import-algorithm} --- todas as etapas de validação, inclusive as leituras
-de inferência e de validação ---, mas não abre conexão com nenhum SGBD. O resultado são
-as contagens da Tabela~\ref{tab:dryrun}: as linhas que cada destino receberia, úteis para
-revisar o mapeamento antes da carga real.
+A simulação executa os passos 1, 2, 4 e 5 da Figura~\ref{fig:import-algorithm} e mostra as
+contagens da Tabela~\ref{tab:dryrun}: as linhas que cada destino receberia, depois dos
+filtros e da divisão por \texttt{each}.
 
 \begin{table}[H]
-  \caption{Linhas a gravar em cada destino, após os filtros, reportadas pelo modo \texttt{-{}-dry-run} no cenário exemplo.}
+  \caption{Linhas a gravar em cada destino, segundo a simulação do cenário exemplo.}
   \label{tab:dryrun}
   \centering
   \begin{tabular}{l l r}
     \toprule
-    \textbf{SGBD} & \textbf{Destino} & \textbf{Linhas a gravar} \\
+    \textbf{SGBD} & \textbf{Destino} & \textbf{Linhas} \\
     \midrule
-    PostgreSQL & \texttt{categories}        & 8 \\
-    PostgreSQL & \texttt{products}           & 8 \\
-    PostgreSQL & \texttt{inventory}          & 8 \\
-    PostgreSQL & \texttt{orders}             & 8 \\
+    PostgreSQL & \texttt{categories}, \texttt{products}, \texttt{inventory}, \texttt{orders} & 8 cada \\
     MongoDB    & \texttt{product\_catalog}   & 8 \\
     MongoDB    & \texttt{orders\_state\_SP}  & 2 \\
     MongoDB    & \texttt{orders\_state\_}CA, RJ, RS, SC, SE e TO & 1 cada \\
-    Cassandra  & \texttt{user\_activity\_log} & 32 (união das 4 fontes) \\
-    Redis      & \texttt{shopping\_cart}     & 8 \\
-    Redis      & \texttt{user\_session}      & 8 \\
-    Neo4j      & nó \texttt{User}            & 8 \\
-    Neo4j      & nó \texttt{Product}         & 8 \\
-    Neo4j      & aresta \texttt{PURCHASED}   & 8 \\
+    Cassandra  & \texttt{user\_activity\_log} & 32 \\
+    Redis      & \texttt{shopping\_cart}, \texttt{user\_session} & 8 cada \\
+    Neo4j      & nós \texttt{User} e \texttt{Product}, arestas \texttt{PURCHASED} & 8 cada \\
     \bottomrule
   \end{tabular}
   \par\vspace{4pt}
-  {\footnotesize Fonte: Elaborado pelo autor (2026), a partir da saída do \texttt{-{}-dry-run}.}
+  {\footnotesize Fonte: Elaborado pelo autor (2026), a partir da saída da simulação.}
 \end{table}
 
-As contagens são de linhas depois dos filtros e da divisão por \texttt{each}, e antes de
-qualquer eliminação de duplicatas, que acontece na gravação e varia por SGBD. No
-PostgreSQL, a ferramenta descarta, dentro de cada lote, as linhas com chave repetida,
-mantendo a última, e grava com \texttt{INSERT ... ON CONFLICT DO NOTHING}, de modo que,
-entre lotes diferentes, prevalece a primeira linha gravada. No Neo4j, o \texttt{MERGE} não
-duplica nós nem arestas já existentes: entre linhas com a mesma chave de nó, prevalece a
-primeira; numa aresta repetida, prevalecem as propriedades da última linha. No Cassandra e no Redis, uma escrita com chave já existente substitui o
-registro anterior. No MongoDB, não há eliminação de duplicatas: cada linha gera um
-documento. No cenário exemplo, nenhuma chave se repete --- as oito compras são de oito
-compradores e oito pedidos distintos ---, e o que é gravado coincide com as contagens da
-tabela.
+As contagens são anteriores à eliminação de duplicatas, que acontece na gravação e varia por
+SGBD. O PostgreSQL grava com \texttt{INSERT ... ON CONFLICT DO NOTHING}, e uma linha com chave
+repetida é descartada; no Neo4j, o \texttt{MERGE} não duplica nós nem arestas; no Cassandra e
+no Redis, uma escrita com chave existente substitui o registro anterior; e o MongoDB grava um
+documento por linha. No cenário exemplo nenhuma chave se repete, e o que é gravado coincide
+com a tabela. Com os SGBDs no ar, por exemplo com \texttt{docker compose up -d} na raiz do
+repositório, o mesmo comando sem \texttt{-{}-dry-run} faz a importação real. Um teste
+automatizado executa a simulação nos dois modos e confere que ambos produzem exatamente essas
+contagens.
 
-A ferramenta nunca inicia os SGBDs: quem os coloca no ar é o usuário, antes da
-importação real. No cenário exemplo, isso se faz com \texttt{docker compose up -d} na raiz
-do repositório; o arquivo \texttt{docker-compose.yml} também acompanha os pacotes
-executáveis da ferramenta. Também é possível usar instalações nativas, alcançadas pelos
-endereços do arquivo de conexão. Com os SGBDs no ar, basta repetir o mesmo comando sem a
-opção \texttt{-{}-dry-run}: as linhas da Tabela~\ref{tab:dryrun} são então gravadas nos
-cinco SGBDs configurados, concretizando o cenário poliglota da
-Seção~\ref{sec:persistencia-poliglota}. Alternativamente, o script
-\texttt{run\_example.sh}, na raiz do repositório, automatiza o fluxo completo: sobe os
-contêineres do Docker Compose, se preciso, esvazia os SGBDs, executa o \texttt{-{}-dry-run}
-e a importação real e, por fim, exibe os dados gravados.
-
-Complementarmente à evidência de execução, testes automatizados (\texttt{pytest}) cobrem
-a validação por schema, a separação e mesclagem dos dois arquivos de configuração, a
-leitura das fontes (multifonte e combinada), o mapeamento de colunas
-(\texttt{csv\_column}, \texttt{schema\_column}, aninhamento, mapeamento automático), a
-união de fontes, a inferência e conversão de tipos, os filtros, cada problema apontado pela
-leitura de validação e a leitura em blocos. Um dos testes executa o \texttt{-{}-dry-run}
-do cenário exemplo nos dois modos e confere que ambos produzem exatamente as contagens da
-Tabela~\ref{tab:dryrun}.
-
-\section{Observabilidade e Métricas}
+\section{Relato da Execução e Métricas}
 \label{sec:observabilidade}
 
-Importar dados para cinco SGBDs em uma só execução exige que o usuário consiga
-\textbf{acompanhar} o que ocorre e \textbf{diagnosticar} falhas sem recorrer ao
-código-fonte. Para isso, a ferramenta incorpora uma camada de observabilidade,
-construída sobre a biblioteca \texttt{rich}, e um subsistema de métricas de desempenho.
-Além de servir ao uso cotidiano, esse subsistema é o \textbf{instrumento de medição}
-empregado na avaliação de desempenho do Capítulo~\ref{cap:avaliacao}.
+Cada execução mostra no terminal o modo (importação ou simulação), uma linha por passo do
+fluxo, a contagem de linhas de cada entidade, os problemas encontrados pela leitura de
+validação, com os exemplos de cada um, e um quadro de métricas. O nível de detalhe é
+ajustado por \texttt{-{}-log-level}; independentemente dele, a ferramenta grava em
+\texttt{logs/} um arquivo com o registro completo de cada execução. Para inspecionar os
+dados, ela mostra as primeiras linhas de cada entidade, 50 por padrão, número ajustado por
+\texttt{-{}-sample}; \texttt{-{}-show-data} mostra todas e \texttt{-{}-no-data}, nenhuma. As
+linhas da amostra são retidas só até o tamanho da amostra, para não comprometer a memória da
+leitura em blocos.
 
-\textbf{Relato da execução.} Cada execução emite, no terminal, um relato estruturado: um
-cabeçalho com o modo (importação ou \textit{dry-run}), uma linha para cada passo do fluxo
-(seção~\ref{sec:algoritmo}), a contagem de linhas de cada entidade e, ao final, o quadro de
-métricas. Os problemas encontrados pela leitura de validação aparecem em um quadro próprio,
-com a contagem e os exemplos de cada um. O nível de detalhe das mensagens é ajustável por
-\texttt{-{}-log-level} (\texttt{DEBUG}, \texttt{INFO}, \texttt{WARNING} ou
-\texttt{ERROR}; padrão \texttt{INFO}). Independentemente do nível escolhido para o
-terminal, a ferramenta grava um \textbf{arquivo de \textit{log} de sessão} sempre em
-nível \texttt{DEBUG}, em \texttt{logs/polyglotimportcsv\_\textless carimbo de
-tempo\textgreater.log}, preservando o rastro completo de cada execução para diagnóstico
-posterior. Para inspeção dos dados, a ferramenta exibe as primeiras linhas de cada
-entidade --- 50, por padrão, número ajustável por \texttt{-{}-sample}~\texttt{N} ---,
-acompanhadas da contagem total; \texttt{-{}-show-data} exibe todas as linhas e
-\texttt{-{}-no-data} suprime a exibição. As linhas da amostra são retidas à medida que os
-lotes passam, só até o tamanho da amostra, de modo que a exibição não compromete o consumo
-limitado de memória da leitura em blocos (seção~\ref{sec:modelos-execucao}).
+A ferramenta mede o tempo de três fases: a inferência (\texttt{infer}), a validação
+(\texttt{validate}) e a escrita (\texttt{write}), esta uma vez por SGBD, do preparo ao
+fechamento da conexão. Para cada fase, registram-se as linhas processadas e o tempo, de que
+se deriva a vazão. Com \texttt{-{}-benchmark}, as métricas são gravadas em
+\texttt{benchmarks/}, em um JSON e em uma linha de um CSV histórico, com a versão do Python,
+o sistema operacional e o tamanho de cada fonte. É esse registro que o Capítulo~\ref{cap:avaliacao}
+usa. O pico de memória é medido à parte, pelo programa que executa as campanhas de medição,
+com o módulo \texttt{tracemalloc} do Python.
 
-\textbf{Métricas de desempenho.} Ao longo da execução, a ferramenta mede o tempo de três
-\textbf{fases}: a \textbf{inferência} (\texttt{infer}, a leitura de inferência de todas as
-fontes), a \textbf{validação} (\texttt{validate}, a leitura de validação) e a
-\textbf{escrita} (\texttt{write}), medida uma vez para cada SGBD destino, do preparo do
-SGBD ao fechamento da conexão. Para cada fase registram-se o número de linhas processadas e
-o tempo decorrido, do que se deriva a vazão em linhas por segundo. Ao final, um
-quadro-resumo apresenta essas métricas no terminal. Quando a opção
-\texttt{-{}-benchmark} está ativa, a ferramenta grava as métricas em disco --- um arquivo
-JSON com carimbo de tempo e uma linha acrescentada a um CSV histórico, no diretório
-\texttt{benchmarks/} ---, acompanhadas de metadados do ambiente de execução (versão do
-Python, sistema operacional e tamanho de cada fonte).
-
-O \textbf{pico de memória} é medido pelo executor das campanhas de medição do
-Capítulo~\ref{cap:avaliacao}, que registra, para cada importação, o maior volume de
-memória alocado pelo interpretador Python, com a biblioteca \texttt{tracemalloc}. Essa
-instrumentação deixa as fases mais lentas em proporções diferentes umas das outras, e por
-isso o tempo e o pico de memória vêm de campanhas separadas, como descreve o
-Capítulo~\ref{cap:avaliacao}. Essa gravação estruturada é o que viabiliza a coleta
-sistemática de resultados reproduzíveis.
-
-
-\section{Estratégia de Escrita e Modelo de Execução}
+\section{Escrita em Lote e Leitura em Blocos}
 \label{sec:execucao-estrategias}
 
-O desempenho de uma importação depende de dois aspectos do projeto da ferramenta. O
-primeiro é a \textbf{estratégia de escrita}: a forma como os valores lidos são
-\textbf{convertidos} aos tipos nativos e \textbf{gravados} no SGBD, linha a linha ou em
-lote. O segundo é o \textbf{modelo de execução}: a forma como os arquivos ocupam a memória
-durante a importação. A seção~\ref{sec:estrategias-escrita} descreve como os dois
-evoluíram ao longo do projeto, e a seção~\ref{sec:modelos-execucao}, o modelo da versão
-final, a leitura em blocos, com o efeito do tamanho do bloco.
+O desempenho de uma importação depende de como os valores são convertidos e gravados e de
+como os arquivos ocupam a memória. Esta seção descreve como esses dois aspectos evoluíram ao
+longo do trabalho e como funciona a leitura em blocos da versão final.
 
-\subsection{Evolução da Estratégia de Escrita e do Modelo de Execução}
+\subsection{Evolução da Escrita e da Leitura}
 \label{sec:estrategias-escrita}
 
-A primeira implementação da ferramenta, desenvolvida na primeira etapa deste Trabalho de
-Conclusão de Curso (TCC1), adotava a estratégia aqui chamada de \textbf{ingênua}
-(\textit{naive}): os registros eram percorridos \textbf{um a um}, cada célula era
-convertida ao tipo nativo por uma chamada individual e cada linha era gravada no SGBD por
-um comando próprio. Esse caminho é simples, mas paga, por linha, o custo de uma conversão
-isolada e de uma ida e volta à rede (e, quando aplicável, de uma confirmação de transação).
+A primeira versão, da primeira etapa do TCC, gravava linha a linha: cada célula era
+convertida por uma chamada própria, e cada linha era gravada por um comando próprio, pagando
+por linha uma ida e volta à rede. A versão atual converte os tipos de uma coluna inteira de uma
+vez, com uma única operação da biblioteca pandas, e grava em lotes, com o recurso de cada
+\textit{driver}.
 
-No TCC2, a ferramenta evoluiu para a estratégia \textbf{em lote} (\textit{batch}), que
-amortiza esses dois custos processando os dados em blocos. A conversão de tipos passou a
-ser \textbf{vetorizada}: realizada uma vez por coluna, sobre todo o conjunto de valores, em
-vez de célula a célula, produzindo exatamente os mesmos valores e tipos que a conversão
-individual. Concretamente, uma única operação da biblioteca de dados (pandas) converte
-todos os valores de uma coluna de uma vez; nenhuma estrutura de índice é criada para isso.
-A gravação passou a ser feita em \textbf{lotes}: um único comando carrega
-muitos registros de uma vez, reduzindo drasticamente o número de idas e vindas à rede. A
-estratégia em lote é a única da ferramenta; não há opção para escolher outra.
+Em todos os SGBDs, o lote se forma do mesmo modo. As linhas convertidas de cada destino
+(tabela, coleção, rótulo) acumulam-se em memória; quando somam o tamanho do lote, esse número
+de linhas é entregue ao adaptador, e o que sobra espera o próximo bloco. No fim da leitura, o
+resto de cada destino vira um último lote, menor. A Tabela~\ref{tab:lote-sgbd} mostra o que
+cada adaptador faz com o lote que recebe e o que acontece quando uma chave se repete.
 
-Cada SGBD implementa o lote com o recurso idiomático do seu respectivo controlador
-(\textit{driver}): no \textbf{PostgreSQL}, a inserção em lote de \texttt{execute\_values};
-no \textbf{MongoDB}, a inserção múltipla de \texttt{insert\_many}; no \textbf{Cassandra}, a
-execução concorrente de comandos preparados (com grau de concorrência 64 dentro de cada
-lote); no \textbf{Redis}, o enfileiramento de comandos em um \textit{pipeline} despachado
-de uma só vez; e no \textbf{Neo4j}, a cláusula \texttt{UNWIND} aplicada a uma lista de
-registros, seguida de \texttt{MERGE}, sobre um rótulo com restrição de unicidade.
+\begin{table}[H]
+  \caption{O que um lote vira em cada SGBD.}
+  \label{tab:lote-sgbd}
+  \centering
+  \setlength{\tabcolsep}{3pt}
+  \begin{tabular}{>{\raggedright\arraybackslash}p{2.4cm} >{\raggedright\arraybackslash}p{7.3cm} >{\raggedright\arraybackslash}p{5.2cm}}
+    \toprule
+    \textbf{SGBD} & \textbf{O que um lote vira} & \textbf{Chave repetida} \\
+    \midrule
+    PostgreSQL & um único \texttt{INSERT} com uma lista de linhas (\texttt{execute\_values}), confirmado sozinho & ignorada (\texttt{ON CONFLICT DO NOTHING}) \\
+    MongoDB & um \texttt{insert\_many} com um documento por linha & não há chave: cada linha vira um documento novo \\
+    Cassandra & um \texttt{INSERT} preparado por linha, até 64 em execução simultânea; as linhas que falham são reenviadas até três vezes & sobrescreve a linha (o \texttt{INSERT} do Cassandra atualiza a chave existente) \\
+    Redis & um \textit{pipeline} de comandos \texttt{SET}, enviado de uma vez, sem transação & sobrescreve o valor \\
+    Neo4j & um \texttt{UNWIND} sobre a lista de nós, com \texttt{MERGE} pela chave; as arestas, depois, em grupos de mil por \texttt{UNWIND}, com \texttt{MATCH} das pontas e \texttt{MERGE} da aresta & ignorada na mesma execução (vale o primeiro nó); um nó que já existia no SGBD é atualizado \\
+    \bottomrule
+  \end{tabular}
+  \par\vspace{4pt}
+  {\footnotesize Fonte: Elaborado pelo autor (2026), a partir do código da ferramenta.}
+\end{table}
 
-O modelo de execução também mudou ao longo do projeto. O modelo original, a
-\textbf{materialização}, carregava cada fonte inteira na memória, em uma estrutura tabular
-(\textit{DataFrame}), antes de gravá-la. O pico de memória desse modelo cresce com o
-tamanho do arquivo: um arquivo maior que a memória disponível não chegaria a ser
-carregado, e a importação falharia por falta de memória. Essa limitação motivou a leitura
-em blocos, descrita a seguir, que conviveu com a materialização durante o TCC2 e é o único
-modelo de execução da versão final da ferramenta.
+Cada lote vai ao SGBD em uma única ida e volta pela rede, salvo no Cassandra, em que as
+linhas seguem em paralelo, e nas arestas do Neo4j, que seguem em grupos de mil. Os lotes são independentes: o PostgreSQL confirma cada um assim que
+é gravado, e nenhum SGBD desfaz os lotes anteriores quando um falha. Por isso a validação
+prévia confere os dados antes do primeiro lote (Seção~\ref{sec:validacao}). O reenvio do
+Cassandra existe porque um nó sobrecarregado durante uma carga grande recusa escritas por
+alguns instantes; reenviar é seguro porque gravar de novo a mesma linha só a reescreve.
 
-As duas mudanças foram decididas com base em medições feitas com uma versão anterior da
-ferramenta, que ainda oferecia a estratégia ingênua e a materialização, sobre a carga do
-cenário exemplo sem a coleção \texttt{orders} do MongoDB. Em uma importação de dez mil
-linhas com materialização, a estratégia em lote foi $9{,}3$ vezes mais rápida que a ingênua
-no modo multifonte ($14{,}54$ contra $135{,}74$~s) e $8{,}5$ vezes no combinado ($16{,}30$
-contra $138{,}44$~s). Em cem mil linhas, a leitura em blocos atingiu um pico de memória
-$12{,}5$ vezes menor que o da materialização ($75{,}9$ contra $950{,}7$~MB), a um custo de
-apenas $10\%$ a mais de tempo ($165{,}03$ contra $149{,}93$~s); e, enquanto o pico da
-materialização cresceu quase na mesma proporção que o arquivo, o da leitura em blocos
-cresceu bem menos. Esses números justificam as duas decisões e são citados aqui apenas para
-isso: o Capítulo~\ref{cap:avaliacao} mede somente a versão final da ferramenta.
+A primeira versão também carregava cada fonte inteira na memória antes de gravá-la. O pico de
+memória crescia com o arquivo, e um arquivo maior que a memória disponível não podia ser
+importado. A versão final lê os arquivos em blocos. As duas mudanças foram decididas com
+medições feitas com uma versão anterior da ferramenta, sobre o cenário exemplo sem a coleção
+\texttt{orders} do MongoDB. Em dez mil linhas, a gravação em lote foi $9{,}3$ vezes mais
+rápida que a gravação linha a linha no modo multifonte ($14{,}54$ contra $135{,}74$~s) e
+$8{,}5$ vezes no combinado. Em cem mil linhas, a leitura em blocos teve um pico de memória
+$12{,}5$ vezes menor que o da carga do arquivo inteiro ($75{,}9$ contra $950{,}7$~MB), com
+$10\%$ a mais de tempo ($165{,}03$ contra $149{,}93$~s). O Capítulo~\ref{cap:avaliacao} mede
+apenas a versão final.
 
-\subsection{Modelo de Execução: Leitura em Blocos}
+\subsection{Leitura em Blocos}
 \label{sec:modelos-execucao}
 
-Na \textbf{leitura em blocos} (em inglês, \textit{streaming}), nenhum arquivo é carregado
-inteiro: cada uma das leituras do fluxo (seção~\ref{sec:algoritmo}) percorre o arquivo em
-\textbf{blocos} de linhas, e cada bloco é tratado antes de o próximo ser lido. O tamanho do
-bloco é dado em memória, em MB. Para convertê-lo em linhas, a ferramenta lê as primeiras mil linhas de cada
-arquivo, mede quanto cada linha ocupa na memória e divide o orçamento do bloco por esse
-valor; a estimativa é aproximada, pois um arquivo cujas linhas fiquem mais largas adiante
-ultrapassa o orçamento. Na gravação, as linhas de cada destino acumulam-se até completar um
-\textbf{lote} de linhas, limitado às linhas de um bloco, para que um lote não retenha
-vários blocos na memória.
+Na leitura em blocos, nenhum arquivo é carregado inteiro: cada leitura do fluxo percorre o
+arquivo em blocos de linhas, e cada bloco é tratado antes de o próximo ser lido. O tamanho do
+bloco é dado em MB de memória, porque a largura das linhas muda de um arquivo para outro, e
+convertido em linhas para cada arquivo. Para converter o bloco em linhas, a ferramenta lê as primeiras mil linhas de cada
+arquivo, como texto, e mede quanto elas ocupam na memória; a média dá o tamanho de uma linha,
+e o bloco do arquivo é o número de linhas desse tamanho que cabem nos MB pedidos. A estimativa
+supõe que as linhas seguintes têm a largura das primeiras: um arquivo cujas linhas se alargam
+mais adiante passa do tamanho pedido. Na gravação, as linhas de cada destino acumulam-se até
+formar um lote, que nunca passa das linhas de um bloco.
 
-Os dois tamanhos são escolhidos \textbf{automaticamente} a cada execução, a partir da
-campanha exploratória da seção~\ref{sec:res-bloco}. O lote tem \num{2048} linhas, porque
-nenhum tamanho de lote mostrou vantagem mensurável. O bloco é o que lê a maior fonte da
-importação inteira, porque é isso que torna as leituras mais rápidas, e um bloco maior que
-ela só ocuparia memória. Esse bloco é limitado pela memória livre do computador, lida no
-início da execução: o pico de memória previsto para a importação --- uma base que cresce
-com o tamanho dos arquivos em disco, mais cerca de 1,08~MB por MB de bloco --- deve caber em
-$25\%$ dela. Quando não cabe, o bloco é o maior que cabe, e a importação troca um pouco de
-tempo por memória. O resultado fica sempre entre 16 e 256~MB, e a ferramenta informa no
-console e no \textit{log} o tamanho escolhido e o motivo, por exemplo
-\texttt{Read block: 96 MB (auto: largest source read whole (96.1 MB); 1033 MB free)}. Para
-estimar quanto a maior fonte ocupa inteira, a ferramenta multiplica o tamanho do arquivo pela
-razão entre a memória e o espaço em disco das suas primeiras mil linhas, sem ler o arquivo de
-novo. As opções \texttt{-{}-chunk-size} (de 16 a 256~MB) e \texttt{-{}-batch-size} (de 512 a
-\num{8192} linhas) continuam disponíveis para fixar os dois valores à mão.
+Os dois tamanhos são escolhidos a cada execução, a partir da campanha exploratória da
+Seção~\ref{sec:res-bloco}. O lote tem \num{2048} linhas, porque nenhum tamanho de lote mostrou
+vantagem mensurável. O bloco é o que lê a maior fonte inteira, porque isso torna as leituras
+mais rápidas, desde que o pico de memória previsto caiba em $25\%$ da memória livre no início
+da execução. O pico previsto, em MB, é dado pela Equação~\ref{eq:pico}, em que $D$ é a soma
+dos tamanhos em disco das fontes que a execução lê e $B$ é o tamanho do bloco:
+\begin{equation}
+  \label{eq:pico}
+  P(B) = \underbrace{22{,}2 + 2{,}31\,D}_{\text{base}} \mathbin{+} 1{,}078\,B .
+\end{equation}
+A base é o que a execução ocupa qualquer que seja o bloco; nas medições, ela cresceu com o
+tamanho dos arquivos, e por isso depende de $D$. Os três coeficientes
+foram ajustados às medições das campanhas preliminares, feitas em um único computador e no
+modo multifonte. A fração de $25\%$ é uma margem de segurança fixada pelo autor, sem medição
+que a determine.
 
-O pico de memória acompanha, assim, o tamanho do bloco, e não o do arquivo. Além do
-bloco, a memória guarda os agregados por coluna da leitura de inferência, que resumem o
-necessário para decidir o tipo de cada coluna; na leitura de validação, os conjuntos de
-chaves das entidades referenciadas, usados para conferir as referências pendentes; e, na
-escrita no Neo4j, o conjunto das chaves de nós já gravadas, usado para não repeti-las.
-Esses conjuntos crescem com o número de chaves distintas, e não com o número de linhas;
-um arquivo maior que a memória disponível pode ser importado desde que eles caibam nela.
+Com a memória livre $L$, lida do sistema operacional, o maior bloco que cabe é o que faz
+$P(B) = 0{,}25\,L$. A ferramenta compara três candidatos: o tamanho na memória da maior
+fonte, estimado pelo tamanho em disco multiplicado pela razão entre memória e disco das suas
+primeiras mil linhas; o máximo de 256~MB; e esse limite de memória. Fica o menor. O bloco que
+lê a fonte inteira é arredondado para cima, para que ela caiba em um bloco só, e os outros,
+para baixo; o resultado é levado ao intervalo de 16 a 256~MB. A ferramenta informa o tamanho
+escolhido e o motivo, como em \texttt{Read block: 97 MB (auto: largest source read whole
+(96.1 MB); 1033 MB free)}.
 
-A arquitetura que viabiliza a leitura em blocos segue o padrão \textbf{portas e
-adaptadores} (\textit{ports and adapters}). Um \textbf{orquestrador} agnóstico de SGBD
-coordena o fluxo, mas não conhece nenhum banco em particular: ele não emite SQL nem Cypher
-e não remove duplicatas. Toda a especificidade de cada SGBD é isolada atrás de uma
-\textbf{porta} de escrita comum, para a qual cada banco fornece um \textbf{adaptador}. A
-leitura de validação usa o mesmo orquestrador, com adaptadores que, em vez de gravar,
-conferem os registros; é isso que garante que ela passe as linhas pelo mesmo tratamento da
-gravação.
+O pico de memória acompanha, assim, o bloco, e não o arquivo. Além do bloco, a memória guarda
+os agregados por coluna da leitura de inferência, os conjuntos de chaves das entidades
+referenciadas, usados para conferir as referências pendentes, e, na escrita no Neo4j, as
+chaves dos nós já gravados. Esses conjuntos crescem com o número de chaves distintas, e não
+com o de linhas, e um arquivo maior que a memória pode ser importado desde que eles caibam
+nela.
 
-O tratamento de cada bloco reproduz, em pequena escala, os passos de gravação: o
-orquestrador aplica os filtros de seleção, converte os tipos (de forma vetorizada, com os
-tipos fixados na leitura de inferência) e roteia as linhas para as suas partições de
-destino, acumulando-as em áreas de espera; quando uma partição completa um lote, ele é
-entregue ao adaptador correspondente. Duas particularidades merecem nota: as
-\textbf{arestas} do Neo4j exigem uma \textbf{releitura} das fontes que as alimentam, feita
-depois de todos os nós, pois uma aresta só pode ser criada entre nós que já existem; e uma
-mesma entidade pode ser alimentada por mais de um CSV (\textbf{fontes-união}).
+Na gravação, cada SGBD relê só as fontes de que precisa. O orquestrador junta as fontes de
+todas as entidades do bloco do SGBD no arquivo de importação e, se o SGBD declara arestas ou
+chaves estrangeiras, as fontes das entidades de origem dessas ligações. Cada uma dessas
+fontes é lida uma vez, em blocos, e cada bloco é entregue a todas as entidades do SGBD que
+leem daquela fonte: no cenário exemplo, as três tabelas do PostgreSQL que vêm de
+\texttt{stock} saem da mesma leitura. No modo combinado, as fontes são as linhas de um único
+arquivo, separadas pela coluna de origem, e por isso todo SGBD relê o arquivo inteiro, mesmo
+que use só uma parte das linhas. A leitura de validação lê as fontes uma única vez para
+todos os SGBDs.
+
+As arestas do Neo4j pedem mais uma leitura. Uma aresta liga dois nós que já precisam existir,
+e as linhas de uma fonte podem citar nós que só aparecem em blocos posteriores, ou em outra
+fonte. Por isso, o Neo4j grava primeiro todos os nós, lendo as suas fontes, e só depois relê,
+em blocos, as fontes das entidades de origem das arestas. Em cada bloco dessa segunda
+leitura, as linhas da entidade de origem são filtradas e convertidas como na primeira, e cada
+uma com as duas pontas preenchidas vira uma aresta, gravada com \texttt{MATCH} das pontas e
+\texttt{MERGE} da aresta (Tabela~\ref{tab:lote-sgbd}). Entre as duas leituras, a memória
+guarda só as chaves dos nós gravados. A leitura de validação segue a mesma ordem: uma
+passagem para os nós de todos os SGBDs e outra para as arestas.
+
+O custo dessa releitura é o de mais uma passagem pelos arquivos das arestas, e cresce com o
+tamanho deles. No cenário da avaliação com \num{262144} linhas, as arestas \texttt{PURCHASED}
+saem da fonte \texttt{purchase}. No modo multifonte, a segunda leitura percorre só esse
+arquivo, de $40{,}13$~MB; no combinado, percorre o arquivo inteiro, de $75{,}92$~MB, cerca de
+$1{,}9$ vez mais bytes, e só $39\%$ das suas linhas são compras. As demais linhas são lidas e
+separadas pela coluna de origem, mas não chegam a ser convertidas. A passagem das arestas não
+foi medida em separado: o registro de métricas mede a escrita de cada SGBD como um todo, e por
+isso o Capítulo~\ref{cap:avaliacao} não dá o seu tempo.
+
+\section{Adaptação a Novos SGBDs}
+\label{sec:novos-sgbds}
+
+O orquestrador que conduz a gravação não conhece nenhum SGBD: não emite SQL nem Cypher e não
+elimina duplicatas. Tudo o que é próprio de um SGBD fica em um adaptador, que implementa uma
+interface de escrita comum, segundo o padrão de portas e adaptadores. A interface tem quatro
+operações: \texttt{create\_schema}, que prepara o SGBD antes da carga (um \textit{keyspace},
+por exemplo); \texttt{ensure\_partition}, que cria um alvo (tabela, coleção) antes da sua
+primeira gravação; \texttt{write\_batch}, que recebe um lote de linhas já filtradas e
+convertidas, monta os registros do modelo de destino e os grava; e \texttt{close}, que encerra
+a conexão. A leitura de validação usa o mesmo orquestrador, com adaptadores que conferem os
+registros em vez de gravá-los, e por isso confere exatamente o que seria gravado.
+
+Os adaptadores atuais têm de cerca de 50 linhas de código, no MongoDB, a cerca de 300, no
+Neo4j, contando as funções de apoio à montagem de nós e arestas. Para acrescentar um
+SGBD, é preciso escrever o adaptador e registrá-lo na tabela de adaptadores; acrescentar o
+nome do SGBD à lista de SGBDs conhecidos e o seu bloco aos dois JSON Schemas; escrever a
+função que extrai os endereços de conexão, usada na verificação dos SGBDs; e, se o modelo de
+dados tiver regras próprias, como a chave de partição do Cassandra, acrescentá-las às etapas
+de validação. A leitura dos CSVs, a inferência e a conversão de tipos, os filtros, a
+simulação, as métricas e a interface gráfica não mudam. Um banco de documentos parecido com o
+MongoDB, por exemplo, exigiria pouco mais que o adaptador.
+
+Um SGBD NewSQL, que oferece SQL e transações sobre dados distribuídos entre vários servidores,
+mostra o que muda quando o paradigma é novo, mas próximo de um que a ferramenta já atende.
+Tome-se o CockroachDB, que é compatível com a versão 3.0 do protocolo de comunicação do
+PostgreSQL e funciona com a maioria dos seus \textit{drivers}\footnote{Documentação do
+CockroachDB, \url{https://docs.cockroachlabs.com/docs/stable/postgresql-compatibility}.
+Acesso em: 29 nov. 2026.}. No esquema, o SGBD ganharia um bloco próprio nos dois arquivos de
+configuração, que pode reaproveitar a definição de entidade do PostgreSQL: tabelas, colunas
+com \texttt{db\_type}, chaves e chaves estrangeiras. Na arquitetura, o adaptador pode partir do
+adaptador do PostgreSQL, com o mesmo \textit{driver}, já que o CockroachDB aceita o
+\texttt{INSERT} de várias linhas com \texttt{ON CONFLICT DO NOTHING} e permite remover e
+acrescentar chaves estrangeiras com \texttt{ALTER TABLE}, como o adaptador faz no começo e no
+fim da carga\footnote{\url{https://docs.cockroachlabs.com/docs/stable/insert} e
+\url{https://docs.cockroachlabs.com/docs/stable/foreign-key} e
+\url{https://docs.cockroachlabs.com/docs/stable/alter-table}. Acesso em: 29 nov. 2026.}.
+
+O que muda vem da distribuição dos dados. Primeiro, a documentação desaconselha chaves
+primárias que crescem em sequência, como um identificador inteiro incremental, porque
+concentram as escritas em um só servidor; recomenda chaves compostas, identificadores UUID ou
+índices com \textit{hash}\footnote{\url{https://docs.cockroachlabs.com/docs/stable/performance-best-practices-overview}.
+Acesso em: 29 nov. 2026.}. Como a chave vem do arquivo de importação, o bloco do novo SGBD
+poderia ganhar um campo para declarar esse índice, com a regra correspondente na etapa 1 de
+validação. Segundo, uma transação pode ser recusada por conflito de serialização (código
+\texttt{40001}), e o cliente deve reenviá-la\footnote{\url{https://docs.cockroachlabs.com/docs/stable/transaction-retry-error-reference}.
+Acesso em: 29 nov. 2026.}; o adaptador precisaria reenviar o lote recusado, como o do
+Cassandra já faz, o que é seguro porque o \texttt{ON CONFLICT DO NOTHING} ignora as linhas que
+já tinham sido gravadas. Terceiro, a documentação recomenda medir o tamanho do lote e evitar
+lotes de cem mil linhas ou mais\footnote{\url{https://docs.cockroachlabs.com/docs/stable/insert}
+e \url{https://docs.cockroachlabs.com/docs/stable/performance-best-practices-overview}. Acesso
+em: 29 nov. 2026.}, o que o lote de \num{2048} linhas da ferramenta já respeita.
+A leitura em blocos, a inferência e a conversão de tipos, os filtros, a leitura de validação,
+as métricas e a interface gráfica continuam iguais. Um paradigma sem parentesco com os atuais,
+como um banco vetorial, pediria mais: tipos de coluna novos no esquema, como vetores, e regras
+de validação próprias, além do adaptador.
+
+A extensão ainda exige alterar o código da ferramenta, porque a lista de SGBDs e os JSON
+Schemas são fixos. Transformar a ferramenta em um \textit{framework}, em que cada SGBD é um
+\textit{plugin} instalado à parte, com o seu adaptador, o trecho do seu schema e as suas regras
+de validação, é um dos trabalhos futuros (Seção~\ref{sec:futuros}).
 
 \section{Interface Gráfica}
 \label{sec:interface-grafica}
 
-Todas as capacidades descritas até aqui são acionadas por uma interface de linha de comando
-governada por doze opções, que precisam ser digitadas corretamente a cada execução e cujos
-erros de sintaxe só se manifestam depois que o comando é submetido. Para reduzir essa barreira
---- sem esconder a ferramenta de quem deseja aprendê-la --- foi construída uma
-\textbf{interface gráfica} \textit{desktop} sobre a CLI já existente. O princípio que orienta
-o seu projeto é deliberadamente didático: \textbf{o comando exibido é o comando executado}.
-Cada opção de uso cotidiano da CLI corresponde a um controle gráfico, e o comando resultante
-permanece visível
-o tempo todo, de modo que a interface \textbf{ensina} a linha de comando em vez de substituí-la.
+A linha de comando tem doze opções, que precisam ser digitadas corretamente a cada execução.
+Para reduzir essa barreira sem esconder a ferramenta de quem quer aprendê-la, foi construída
+uma interface gráfica sobre a CLI, guiada por um princípio: o comando exibido é o comando
+executado. Cada opção de uso cotidiano tem um controle no formulário, e o comando resultante
+fica sempre visível. A interface não reimplementa nenhum passo da importação: ela monta a
+lista de argumentos da CLI e a executa como processo filho, mostrando a saída em um console
+integrado. Assim, a interface e a linha de comando não podem divergir, e toda a validação é
+feita pelo mesmo código.
 
-A interface é um \textbf{invólucro fino}: ela não reimplementa nenhum passo da importação.
-O seu núcleo traduz o estado do formulário na lista de argumentos da CLI e a executa como
-\textbf{processo filho}, capturando a saída do processo e apresentando-a em um console
-integrado. Duas consequências decorrem dessa escolha. A primeira é de correção: como quem
-importa é a própria CLI, não existe risco de a interface e a linha de comando divergirem em
-comportamento, e toda a validação por \textit{JSON Schema} descrita na
-Seção~\ref{sec:config-format} continua sendo exercida pelo mesmo código. A segunda é
-de arquitetura: os módulos que montam o comando, validam as entradas, resolvem o executável e
-traduzem a saída não dependem da biblioteca gráfica, podendo ser testados sem instanciar uma
-aplicação de janelas.
-
-A janela divide-se em duas regiões, separadas por um divisor ajustável, como mostra a
-Figura~\ref{fig:gui-ocioso}. Os textos da interface estão em inglês, como as mensagens da
-CLI, para que a ferramenta possa ser usada fora do Brasil; o texto desta seção cita os
-rótulos como aparecem na tela. Na metade superior estão três cartões de formulário. O primeiro
-seleciona, por diálogos de arquivo, os dois arquivos de configuração. O segundo reúne as
-opções de execução (\textit{Run options}), com um controle para cada opção: os SGBDs
-destino, a simulação (\texttt{-{}-dry-run}), o nível de \textit{log} e a exibição de dados
---- uma amostra das primeiras linhas de cada entidade, em quantidade escolhida pelo usuário,
-todos os dados ou nenhum. Ao lado de cada opção cujo nome não se explica sozinho há um
-\textbf{ícone de ajuda} que, ao receber o cursor ou um clique, descreve o efeito da opção; o
-da simulação, por exemplo, explica que ela lê os dados sem conectar a nenhum SGBD. O bloco
-de leitura e o lote de gravação não têm controle no formulário, porque a CLI os escolhe a
-cada execução (Seção~\ref{sec:modelos-execucao}). Outra opção da CLI também
-não aparece no formulário: o registro de métricas de \textit{benchmark}, instrumento da
-avaliação de desempenho do Capítulo~\ref{cap:avaliacao}, e não do uso cotidiano da
-ferramenta, que continua disponível na linha de comando. O terceiro cartão, \textit{CSV
-files}, recebe os \textbf{arquivos CSV de entrada}: se ficar vazio, valem os caminhos declarados no bloco
-\texttt{sources} da configuração de importação; cada arquivo escolhido substitui o caminho
-da fonte correspondente (opção \texttt{-{}-source}). Na metade inferior está o console
-integrado, que exibe o comando montado e, abaixo dele, a saída da execução.
-
-O cartão de fontes adapta-se ao arquivo de importação escolhido. Sem uma configuração de
-importação válida, ele não aceita arquivos, pois um arquivo só pode ser associado a uma
-fonte que a configuração declara. Com uma configuração \textbf{multifonte}, aceita vários
-arquivos --- escolhidos um a um, de uma pasta inteira ou arrastados sobre a tabela ---, e o
-nome de cada fonte é deduzido comparando o arquivo com o bloco \texttt{sources}, de modo que
-cada arquivo se refira a uma fonte que de fato existe. Uma configuração
-\textbf{combinada} aceita um único arquivo, associado à única fonte declarada. Trocar de
-configuração não descarta as linhas já escolhidas: as que deixam de caber na nova
-configuração são apontadas como erro até que o usuário as remova.
-
-Antes de executar, a interface faz uma \textbf{validação prévia} com o próprio código da
-CLI: as etapas 1 e 2 de validação e a parte da etapa 3 que olha os cabeçalhos
-(Seção~\ref{sec:validacao}). Os dois arquivos de configuração passam pelo mesmo
-\textit{JSON Schema} e pela mesma verificação de consistência entre si; em seguida, cada
-CSV envolvido tem apenas o seu cabeçalho lido e conferido pela mesma regra da CLI. Uma
-coluna referenciada na configuração e ausente do arquivo produz, assim, exatamente a
-mensagem que a CLI emitiria, só que antes da execução, e o botão de execução permanece
-desabilitado enquanto houver pendências. A validação prévia da interface tem um limite
-deliberado: nada que exija conexão com um SGBD ou a leitura das linhas de dados é verificado
-nesse momento, porque os arquivos podem ser grandes e a interface responde a cada clique. A
-leitura dos dados fica a cargo da CLI, que a faz nas leituras de inferência e de validação,
-antes de gravar qualquer dado.
+A janela, mostrada na Figura~\ref{fig:gui-ocioso}, tem três cartões na metade superior e o
+console na inferior. Os textos estão em inglês, como as mensagens da CLI. O primeiro cartão
+escolhe os dois arquivos de configuração; o segundo reúne as opções de execução (SGBDs de
+destino, simulação, nível de detalhe e exibição de dados), cada uma com um ícone de ajuda que
+explica o seu efeito; e o terceiro recebe os CSVs, cada um associado a uma fonte declarada no
+arquivo de importação (opção \texttt{-{}-source}). O bloco, o lote e o registro de métricas
+não aparecem no formulário: os dois primeiros são escolhidos pela CLI, e o terceiro serve à
+avaliação, não ao uso cotidiano.
 
 \begin{figure}[H]
   \centering
-  \includegraphics[width=0.95\textwidth]{images/figure12-gui-ocioso}
-  \caption{Interface gráfica no estado ocioso: configuração multifonte escolhida, ícones de
-  ajuda e comando montado, colorido, em modo somente leitura.}
+  \includegraphics[width=0.9\textwidth]{images/figure12-gui-ocioso}
+  \caption{Interface gráfica antes da execução, com uma configuração multifonte escolhida e
+  o comando montado no console.}
   \label{fig:gui-ocioso}
   \par\vspace{4pt}
   {\footnotesize Fonte: Elaborado pelo autor (2026).}
 \end{figure}
 
-O comando montado é, por padrão, \textbf{somente leitura}, e \textbf{explicita todas as
-opções do formulário}, inclusive aquelas mantidas no valor padrão da CLI; o bloco e o lote,
-que a CLI escolhe sozinha, ficam de fora. Para facilitar a leitura, o comando é colorido: o nome do programa, as opções e os
-seus valores recebem cores distintas. Um \textbf{modo de edição} permite editar o texto
-diretamente; ao entrá-lo, o formulário é \textbf{bloqueado}, sinalizando que o texto passou
-a ser a fonte da verdade. Essa decisão é intencional e tem uma razão precisa: \textbf{não
-existe analisador de comando} na ferramenta. O caminho do formulário para o texto é de mão
-única, e manter os dois editáveis ao mesmo tempo exigiria reconstruir o estado do formulário
-a partir de uma cadeia de caracteres arbitrária --- precisamente o tipo de acoplamento que a
-interface se propõe a evitar. Enquanto o modo de edição está ativo, é o texto digitado que
-será executado. Ao sair dele, mediante confirmação, esse texto é desconsiderado e
-substituído pelo comando que a interface representa.
-
-Durante a execução, o formulário permanece desabilitado, o botão principal passa a oferecer
-a interrupção do processo e a saída da CLI chega ao console de forma incremental, com as
-mesmas cores que teria em um terminal, como ilustra a Figura~\ref{fig:gui-executando}. Ao
-término, a barra de estado informa o desfecho: a Figura~\ref{fig:gui-sucesso} mostra uma
-execução concluída, com o tempo total e o caminho do arquivo de \textit{log} da sessão. Um
-clique nesse caminho abre a pasta em que o arquivo está, e o botão \textbf{Save log}
-copia-o para um local escolhido pelo usuário. O arquivo salvo é o \textit{log} completo da
-sessão, em nível \texttt{DEBUG}, e não apenas o texto exibido no console.
+Antes de executar, a interface aplica, com o próprio código da CLI, as etapas 1 e 2 de
+validação e a parte da etapa 3 que olha os cabeçalhos. Um problema aparece junto ao cartão a
+que se refere, com a mesma mensagem que a CLI mostraria, e o botão de execução fica
+desabilitado, como na Figura~\ref{fig:gui-erro}. Quando o usuário corrige o arquivo em um
+editor e volta à janela, a validação é refeita. A leitura dos dados e a conexão com os SGBDs
+ficam para a execução, porque os arquivos podem ser grandes e a interface precisa responder a
+cada clique.
 
 \begin{figure}[H]
   \centering
-  \includegraphics[width=0.95\textwidth]{images/figure13-gui-executando}
-  \caption{Execução em andamento: formulário bloqueado, botão de interrupção e saída colorida
-  da CLI chegando ao console em tempo real.}
-  \label{fig:gui-executando}
-  \par\vspace{4pt}
-  {\footnotesize Fonte: Elaborado pelo autor (2026).}
-\end{figure}
-
-\begin{figure}[H]
-  \centering
-  \includegraphics[width=0.95\textwidth]{images/figure14-gui-sucesso}
-  \caption{Simulação (\texttt{-{}-dry-run}) concluída com sucesso, com o tempo total e o
-  arquivo de \textit{log} da sessão na barra de estado.}
-  \label{fig:gui-sucesso}
-  \par\vspace{4pt}
-  {\footnotesize Fonte: Elaborado pelo autor (2026).}
-\end{figure}
-
-Os erros aparecem em dois momentos. Os que a validação prévia detecta são apresentados no
-próprio formulário, junto ao cartão a que se referem, como mostra a
-Figura~\ref{fig:gui-erro}: a mensagem é a mesma que a CLI produziria, e a execução fica
-bloqueada. Quando o usuário corrige o arquivo em um editor externo e retorna à janela, a
-validação é refeita automaticamente. Os erros que só surgem durante a execução --- os
-problemas encontrados pela leitura de validação e as falhas de gravação em um SGBD ---
-aparecem no console exatamente como apareceriam no terminal, e a barra de estado informa o
-código de saída do processo. Como a interface executa a CLI
-real, não há tradução intermediária que pudesse mascarar a mensagem.
-
-\begin{figure}[H]
-  \centering
-  \includegraphics[width=0.95\textwidth]{images/figure15-gui-erro}
-  \caption{Erro detectado antes da execução: a configuração de importação viola o
-  \textit{JSON Schema}, a mensagem da CLI, com o caminho do campo recusado, aparece no
-  cartão de configuração e o botão de execução permanece desabilitado.}
+  \includegraphics[width=0.9\textwidth]{images/figure15-gui-erro}
+  \caption{Erro detectado antes da execução: a mensagem da CLI, com o caminho do campo
+  recusado pelo JSON Schema, aparece no cartão de configuração, e o botão de execução fica
+  desabilitado.}
   \label{fig:gui-erro}
   \par\vspace{4pt}
   {\footnotesize Fonte: Elaborado pelo autor (2026).}
 \end{figure}
 
-A disponibilidade dos SGBDs, que a validação prévia deliberadamente não examina, tem um
-botão próprio: \textbf{Check DBMSs}, ao lado do botão de execução. Ele executa a CLI
-com \texttt{-{}-check-dbms}, com os arquivos de configuração e a seleção de SGBDs do
-formulário, e depende apenas de que esses dois arquivos sejam válidos --- pendências nas
-fontes CSV não o bloqueiam, porque a verificação não lê dados. A saída é a mesma do
-terminal, inclusive os comandos que iniciam cada SGBD fora do ar, que o usuário copia
-para um terminal: o console integrado executa somente a própria ferramenta. A
-Figura~\ref{fig:gui-verificacao} mostra uma verificação com dois SGBDs fora do ar.
+O comando montado é somente leitura e mostra todas as opções do formulário, colorido para
+facilitar a leitura. Um modo de edição permite alterar o texto; nesse modo, o formulário é
+bloqueado e o texto digitado é o que será executado. Os dois não ficam editáveis ao mesmo
+tempo porque a ferramenta não tem um analisador de comandos: o caminho do formulário para o
+texto é de mão única. Durante a execução, a saída chega ao console com as mesmas cores do
+terminal, e o botão principal passa a interromper o processo. Ao fim, a barra de estado
+mostra o desfecho, o tempo total e o arquivo de registro da sessão, como na
+Figura~\ref{fig:gui-sucesso}. O botão \textit{Check DBMSs} executa a verificação dos SGBDs.
 
 \begin{figure}[H]
   \centering
-  \includegraphics[width=0.95\textwidth]{images/figure16-gui-verificacao}
-  \caption{Verificação dos SGBDs pela interface gráfica: o botão \textbf{Check DBMSs},
-  acionado, aparece destacado em vermelho; no console, MongoDB e Neo4j fora do ar e, abaixo
-  da tabela de estados, os comandos que os iniciam.}
-  \label{fig:gui-verificacao}
+  \includegraphics[width=0.9\textwidth]{images/figure14-gui-sucesso}
+  \caption{Simulação concluída, com o tempo total e o arquivo de registro da sessão na barra
+  de estado.}
+  \label{fig:gui-sucesso}
   \par\vspace{4pt}
   {\footnotesize Fonte: Elaborado pelo autor (2026).}
 \end{figure}
 
-Uma limitação de escopo deve ser registrada: a interface \textbf{monta, valida e executa} o
-comando, mas não \textbf{edita} os arquivos JSON de configuração, que continuam a ser
-mantidos em um editor de texto externo. Ampliar a interface para editar a configuração de
-forma assistida é uma das atividades futuras discutidas na Seção~\ref{sec:futuros}.
+Por dentro, a interface é dividida em partes, e só a que executa o processo filho e a que
+desenha a janela dependem da biblioteca gráfica. O estado do formulário é um registro simples, com os arquivos escolhidos, os SGBDs marcados e
+as opções de execução, e uma função o traduz na lista de argumentos da CLI, opção por opção:
+toda opção do formulário é escrita por extenso, mesmo no valor padrão, e só os campos sem
+valor, como um arquivo não escolhido, não acrescentam nada. O
+console mostra essa lista precedida de \texttt{polyglotimportcsv}, que é o que uma pessoa
+digitaria; o processo filho recebe a mesma lista precedida do interpretador Python, ou do
+próprio executável, na versão empacotada, e essa diferença é registrada a cada execução.
+
+O processo filho é executado de forma assíncrona, sem travar a janela. A saída padrão e a de
+erros chegam juntas, aos pedaços, à medida que a CLI escreve, e são decodificadas como UTF-8
+sem esperar o fim de uma linha. Para que a CLI produza a mesma saída colorida do terminal, a
+interface define no ambiente do filho as variáveis que forçam as cores e a largura do console.
+As cores chegam como sequências de escape ANSI, que um tradutor próprio converte em HTML para o
+console. As barras de progresso redesenham a mesma linha várias vezes por segundo, com
+comandos de subir o cursor e apagar a linha; o tradutor mantém as linhas do console e redesenha
+a partir da primeira linha que mudou, e o console guarda no máximo as últimas cinco mil linhas. O botão de
+interromper pede ao processo que termine e, se ele ainda estiver vivo três segundos depois,
+encerra-o à força.
+
+A validação antes da execução usa as mesmas funções da CLI: a leitura dos dois arquivos de
+configuração e a conferência dos cabeçalhos, sobre os cabeçalhos lidos pela interface. Ela é
+refeita a cada mudança no formulário e sempre que a janela volta a ficar ativa, o momento em
+que o usuário costuma voltar depois de corrigir um arquivo em outro editor; durante uma
+execução, não é refeita. Como isso acontece a cada clique, cada arquivo lido fica em memória
+enquanto a data de modificação e o tamanho não mudam, e uma revalidação sem mudanças custa só
+a consulta desses dois dados. O desacoplamento vem dessa divisão: o estado do formulário, a
+montagem do comando, a validação e o tradutor de cores não dependem da biblioteca gráfica e
+são testados sem abrir janelas, e a interface não chama nenhuma parte da gravação, que só
+acontece no processo filho, pela CLI.
+
+A interface monta, valida e executa o comando, mas não edita os arquivos de configuração, que
+continuam a ser escritos em um editor de texto. A edição assistida da configuração é um dos
+trabalhos futuros (Seção~\ref{sec:futuros}).

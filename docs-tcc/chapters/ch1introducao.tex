@@ -1,121 +1,96 @@
 \chapter{Introdução}
 \label{cap:introducao}
 
-\section{Visão Geral}
+Durante décadas, o banco de dados relacional foi a escolha padrão para quase toda
+aplicação. Com a web, surgiram aplicações com grandes volumes de escrita, dados de estrutura
+variável e necessidade de distribuir a carga entre muitos servidores, e com elas os SGBDs
+NoSQL: chave-valor, de documentos, colunares e de grafos, cada um projetado para um tipo de
+acesso. Hoje, na indústria e na academia, aceita-se que um único modelo de dados não atende
+a todas as necessidades de uma aplicação e que os bancos relacionais, ainda predominantes,
+passam a conviver com os NoSQL \cite{sadalage2013nosql}.
 
-Nas esferas industrial e acadêmica de bancos de dados, a concepção de que um único modelo
-de dados não atende a todas as necessidades tem conquistado aceitação, apontando para a
-perspectiva de persistência poliglota no futuro. Embora os sistemas de banco de dados
-relacionais devam manter sua predominância, espera-se uma convivência com diversas formas
-de sistemas, como os NoSQL \cite{sadalage2013nosql}.
+Usar SGBDs de modelos diferentes em uma mesma aplicação, cada um para a parte dos dados que
+ele atende melhor, é o que se chama de persistência poliglota \cite{fowler2011polyglot}. Em
+uma loja virtual, por exemplo, pedidos e pagamentos podem ficar em um banco relacional, que
+garante transações; o catálogo, em um banco de documentos, que aceita produtos com atributos
+diferentes; o carrinho de compras, em um banco chave-valor em memória, de acesso rápido; e as
+recomendações, em um banco de grafos, que percorre relações entre clientes e produtos. Cada
+consulta passa a rodar no modelo que lhe é mais adequado, e cada parte do sistema pode
+crescer de forma independente. O preço é operar mais tecnologias e manter dados
+relacionados espalhados entre elas.
 
-Algumas pesquisas têm sido feitas na área de persistência poliglota, como sugestões de
-modelos de dados unificados \cite{chillon2023propagating}, comparação de desempenho de
-bancos de dados multi-modelos contra abordagens de persistência poliglota
-\cite{ye2023benchmark}, revisões sistemáticas sobre modelagem poliglota de dados
-\cite{silva2024modelagem}, tutoriais sobre o estado da arte e desafios abertos
-\cite{kiehn2022polyglot}, e a adoção da persistência poliglota em Big Data
-\cite{khine2019review}.
+A pesquisa em persistência poliglota trata, entre outros temas, de modelos de dados
+unificados \cite{chillon2023propagating}, da comparação de desempenho entre bancos
+multimodelo e arquiteturas poliglotas \cite{ye2023benchmark}, da modelagem poliglota de dados
+\cite{silva2024modelagem}, dos desafios em aberto da área \cite{kiehn2022polyglot} e do seu
+uso em \textit{Big Data} \cite{khine2019review}. A modelagem poliglota decide que dados vão
+para cada SGBD e em que estrutura. Feito esse projeto, os bancos ainda precisam ser
+povoados, e é dessa etapa que este trabalho trata.
 
-Dada essa necessidade crescente da adoção de persistência poliglota pelas aplicações,
-percebe-se a falta de uma ferramenta única de importação simultânea de dados para diversos
-SGBDs que tratem modelos de dados diferentes. Até onde se investigou (Capítulo 3), não
-foram identificadas ferramentas equivalentes: os importadores nativos atendem a um único
-SGBD por vez, e as soluções de migração ou de modelagem poliglota não realizam a
-gravação simultânea de um mesmo CSV em múltiplos paradigmas de dados --- o que
-ressalta a originalidade desta proposta.
+Os dados de origem chegam com frequência em arquivos CSV (\textit{Comma-Separated Values}),
+arquivos de texto em que cada linha é um registro e os valores são separados por vírgulas. É o
+formato usado na exportação de sistemas legados e de planilhas e na publicação de dados
+abertos, e cada um dos SGBDs considerados aqui oferece uma forma de importá-lo, com o seu
+próprio importador: o \texttt{COPY} do PostgreSQL, o \texttt{mongoimport} do MongoDB, o
+\texttt{COPY FROM} do Cassandra, o modo \textit{pipe} do Redis e o \texttt{LOAD CSV} ou o
+\texttt{neo4j-admin import} do Neo4j. Esses importadores carregam um CSV em uma estrutura de
+um SGBD. Para levar os mesmos dados a cinco modelos diferentes, o responsável pela carga
+escreve um roteiro para cada SGBD, em linguagens diferentes, e executa um por vez. Um valor
+inválido só aparece quando um dos importadores o encontra, e a essa altura outros SGBDs
+podem já ter sido gravados. No levantamento do Capítulo~\ref{cap:relacionados}, não foram
+encontradas ferramentas que façam essa carga em vários modelos de dados a partir de CSV.
 
-Assim sendo, este trabalho desenvolve a ferramenta \textit{Polyglot Import
-CSV}, que importa dados armazenados em CSV para SGBDs relacionais e NoSQL. A configuração
-da ferramenta baseia-se em dois arquivos JSON: um de importação, mapeando entidades e
-relacionamentos em cada SGBD, considerado seu modelo de dados; outro de configuração de
-conexão dos SGBDs envolvidos. A escolha pelo formato JSON deve-se à sua simplicidade e
-ampla adoção; sua finalidade é detalhar, de forma declarativa, o mapeamento das colunas do
-CSV para os modelos de dados de cada SGBD, permitindo a validação prévia da importação.
-
-CSV (\textit{Comma-Separated Values}) é um arquivo de valores separados por vírgulas,
-frequentemente visualizado em Excel e outras planilhas eletrônicas. Pode haver outros tipos
-de valores como delimitadores, mas o mais comum é a vírgula. Muitos sistemas e processos
-hoje convertem seus dados para o formato CSV para saídas de arquivo para outros sistemas,
-relatórios amigáveis para humanos, disponibilização de dados públicos, e outras
-necessidades. É um formato de arquivo padrão com o qual humanos e sistemas já estão
-familiarizados ao usar e manipular.
+Este trabalho desenvolve a Polyglot Import CSV, uma ferramenta que importa dados de arquivos
+CSV para PostgreSQL, MongoDB, Cassandra, Redis e Neo4j em uma única execução. O usuário
+descreve, em um arquivo JSON, o que cada SGBD recebe: as entidades, as colunas, as chaves e
+os relacionamentos; um segundo arquivo JSON indica como conectar-se a cada SGBD. O JSON foi
+escolhido por ser simples, amplamente conhecido e ter uma linguagem de esquema, o JSON
+Schema, que permite conferir os arquivos automaticamente. Antes de gravar, a ferramenta
+confere a configuração e os dados e, se encontrar um problema, não grava nada.
 
 \section{Objetivos}
 
-\subsection{Objetivo Geral}
-
-Desenvolver a ferramenta \textit{Polyglot Import CSV} que possibilitará a importação de
-dados em arquivos CSV para múltiplos SGBDs: PostgreSQL, Redis, MongoDB, Cassandra ou
-Neo4j.
-
-\subsection{Objetivos Específicos}
+O objetivo geral deste trabalho é desenvolver uma ferramenta que importe dados de arquivos
+CSV para SGBDs de modelos de dados diferentes (relacional, de documentos, colunar,
+chave-valor e de grafos) em uma única execução, a partir de uma descrição declarativa do que
+cada SGBD deve receber. Para isso, é preciso resolver os seguintes subproblemas, que são os
+objetivos específicos:
 
 \begin{itemize}
-  \item Projetar os arquivos de configuração JSON para que eles sigam sintaxes específicas,
-        e flexíveis para lidar com vários modelos de dados, além de adicionar opções como
-        filtros, escolha de chave primária e escolha do nome da coluna no banco de dados;
-  \item Não permitir configurações incorretas, ou seja, se houver erro em algum lugar dos
-        arquivos de configuração, ou nos dados que eles mapeiam, a importação não deve
-        gravar nada até que sejam corrigidos (validação prévia da configuração e dos dados);
-  \item Avaliar o desempenho da ferramenta para diferentes volumes e modelos de dados
-        destino;
-  \item Disponibilizar a ferramenta de forma acessível ao usuário: por meio de uma interface
-        de linha de comando (CLI) e de uma interface gráfica (GUI) que monta e executa o
-        comando de importação de forma assistida, mantendo-o visível ao usuário.
+  \item descrever, em um formato declarativo, como as colunas de um ou mais CSVs se
+        transformam nas estruturas de cada modelo de dados: tabelas e chaves estrangeiras,
+        documentos aninhados, tabelas com chave de partição, pares chave-valor, nós e
+        arestas;
+  \item evitar que um erro na configuração ou nos dados deixe a carga pela metade entre os
+        SGBDs. Os SGBDs são independentes, e nenhuma transação abrange mais de um deles, de
+        modo que uma falha no meio da carga não pode ser desfeita como um todo: os SGBDs já
+        gravados ficariam com os dados, e os seguintes, sem eles. Por isso, tudo o que pode
+        ser conferido antes da gravação, a configuração e os dados, precisa ser conferido
+        antes de gravar em qualquer SGBD;
+  \item converter os valores do CSV, que são texto, aos tipos nativos de cada SGBD;
+  \item importar arquivos maiores que a memória disponível, com um tempo que cresça
+        linearmente com o volume de dados.
 \end{itemize}
 
 \section{Metodologia}
 
-O desenvolvimento deste trabalho segue uma metodologia de pesquisa aplicada, adotando as
-seguintes etapas:
-
-\begin{enumerate}
-  \item Estudo sobre persistência poliglota e seu estado da arte;
-  \item Estudo sobre os paradigmas não-relacionais que serão abrangidos pela solução:
-        chave-valor, documento, grafo e colunar;
-  \item Estudo de decisão de linguagem de implementação que demonstra melhor produtividade
-        para codificar a solução;
-  \item Projeto dos arquivos de configuração JSON;
-  \item Projeto da instrução principal de importação que utiliza os arquivos de
-        configuração;
-  \item Implementação da solução ``Polyglot Import CSV'';
-  \item Testes da solução ``Polyglot Import CSV'' implementada;
-  \item Avaliação de desempenho da solução para diferentes volumes e modelos de dados
-        destino.
-\end{enumerate}
-
-Na primeira etapa, foi estudado o que é a persistência poliglota, e a sua relevância no
-cenário atual.
-
-Na segunda etapa, foram estudados os diversos modelos de dados não-relacio-
-nais: como cada
-modelo representa suas entidades; se há relacionamentos entre entidades no modelo; se é
-possível a existência de entidades aninhadas e multivaloradas; as limitações de cada
-modelo.
-
-Na terceira etapa, foram estudadas as formas de implementar a solução usando as linguagens
-Java e Python e, pela simplicidade e produtividade, a linguagem Python foi escolhida.
-
-Na quarta e quinta etapas, foram projetados os dois arquivos de configuração JSON --- um
-para o mapeamento da importação (entidades, relacionamentos e colunas) e outro para a
-conexão dos SGBDs --- bem como a instrução principal de importação que os utiliza.
-
-As etapas seguintes trataram da implementação da solução proposta, ``Polyglot Import
-CSV'', e dos testes da mesma com diferentes volumes de dados CSV e importações simples e
-complexas para diferentes modelos de dados destino. A última etapa consistiu na avaliação
-de desempenho da ferramenta, cujos resultados --- o custo de cada fase e de cada SGBD, a
-comparação entre os dois modos de importação, a escalabilidade com o volume de dados, o
-custo da validação prévia dos dados e o efeito dos tamanhos do bloco de leitura e do lote
-de gravação, de que sai a escolha automática desses dois valores --- são apresentados no Capítulo~\ref{cap:avaliacao}.
+O trabalho seguiu uma metodologia de pesquisa aplicada. Primeiro, estudaram-se a
+persistência poliglota e os modelos de dados NoSQL: como cada um representa entidades, se
+admite relacionamentos e entidades aninhadas e quais são as suas limitações. Em seguida,
+comparou-se a implementação em Java e em Python, e escolheu-se Python, pela produtividade e
+pelas bibliotecas de leitura de dados e de acesso aos SGBDs. Depois vieram o projeto dos dois
+arquivos de configuração e do comando de importação, a implementação e os testes
+automatizados, com dados pequenos e com volumes maiores. A primeira versão da ferramenta foi
+feita na primeira etapa do TCC; a segunda etapa acrescentou a validação prévia dos dados, a
+leitura em blocos, a escrita em lote e a interface gráfica. Por fim, avaliou-se o desempenho
+da ferramenta com dados sintéticos de volume crescente e comparou-se o seu uso com o dos
+importadores nativos.
 
 \section{Estrutura do Trabalho}
 
-Este trabalho está estruturado em seis capítulos principais. O primeiro aborda os
-objetivos, a metodologia e o contexto que levaram à elaboração deste trabalho. O capítulo 2
-revisa os fundamentos teóricos e o capítulo 3 apresenta os trabalhos relacionados. O
-capítulo 4 descreve a ferramenta \textit{Polyglot Import CSV} --- o formato de
-configuração, as etapas de validação, o fluxo de execução da importação, a observabilidade
-e o modelo de execução. O capítulo 5 apresenta a avaliação de desempenho da ferramenta,
-com resultados medidos. O
-capítulo 6 traz a conclusão do trabalho e as atividades futuras.
+O Capítulo~2 revisa a persistência poliglota e os modelos de dados NoSQL. O Capítulo~3
+apresenta os importadores nativos de cada SGBD e as ferramentas e pesquisas relacionadas. O
+Capítulo~4 descreve a Polyglot Import CSV: como é usada, o formato de configuração, a
+validação prévia, o fluxo de execução, a adaptação a novos SGBDs e a interface gráfica. O
+Capítulo~5 avalia o desempenho da ferramenta e a compara com os importadores nativos, e o
+Capítulo~6 apresenta a conclusão e os trabalhos futuros.
