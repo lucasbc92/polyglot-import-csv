@@ -56,8 +56,9 @@ from polyglotimportcsv.stream_runner import StreamCounts, run_single_pass
 #: Examples kept per problem group; every occurrence is still counted.
 MAX_EXAMPLES = 5
 
-#: The DBMS whose ``is_key`` columns must hold a value. MongoDB ignores ``is_key``.
-_KEY_DBMS = frozenset({"postgres", "redis", "neo4j"})
+#: The DBMS whose ``is_key`` columns must hold a value. MongoDB's keys identify the
+#: document a re-run replaces.
+_KEY_DBMS = frozenset({"postgres", "mongodb", "redis", "neo4j"})
 
 #: The DBMS that take no integer beyond 64 bits and have no declared type to say so.
 _INT64_DBMS = frozenset({"mongodb", "neo4j"})

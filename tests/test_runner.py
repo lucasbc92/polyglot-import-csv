@@ -8,6 +8,7 @@ import inspect
 import json
 import logging
 import re
+from datetime import datetime
 from pathlib import Path
 
 import pandas as pd
@@ -17,15 +18,28 @@ from polyglotimportcsv import runner
 from polyglotimportcsv.auto_size import AutoChunk
 from polyglotimportcsv.business_exception import (
     ConfigError,
+    PendingRollbackError,
     DataValidationError,
     DbmsUnavailableError,
     ImportExecutionError,
     MappingError,
 )
 from polyglotimportcsv.metrics import MetricsCollector
-from polyglotimportcsv.runner import run_check, run_import
+from polyglotimportcsv.config_parser import load_config
+from polyglotimportcsv.runner import run_check, run_import, run_rollback
 from polyglotimportcsv.stream_runner import StreamCounts
 from polyglotimportcsv.stream_source import chunk_rows
+from polyglotimportcsv.undo_journal import (
+    BatchImage,
+    BeforeImage,
+    DbmsStarted,
+    JournalHeader,
+    RunJournal,
+    find_journals,
+    find_pending,
+    journal_root,
+    target_identity,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 CFG = ROOT / "data" / "ecommerce" / "import_config.json"
@@ -96,16 +110,36 @@ class _FakeSink:
     def close(self):
         pass
 
+    # The rollback contract (see dbms_sink): nothing to create, an empty before-image.
+    undone = ()
 
-def _factories(written=None, built=None):
-    """A fake sink factory per DBMS; ``built`` collects every DBMS a sink is built for."""
+    def missing_partition(self, partition_name, binding):
+        return []
+
+    def snapshot(self, partition_name, binding, batch):
+        return BeforeImage("rows", partition_name, ("id",), [], [])
+
+    def undo_image(self, image):
+        self.undone = (*self.undone, image)
+        return image.rows
+
+    def drop_structure(self, structure):
+        pass
+
+
+def _factories(written=None, built=None, sinks=None):
+    """A fake sink factory per DBMS; ``built`` collects every DBMS a sink is built for
+    and ``sinks`` (dbms -> list) every sink object."""
     written = [] if written is None else written
 
     def factory(dbms):
         def build(dbms_cfg):
             if built is not None:
                 built.append(dbms)
-            return _FakeSink(dbms, written)
+            sink = _FakeSink(dbms, written)
+            if sinks is not None:
+                sinks.setdefault(dbms, []).append(sink)
+            return sink
         return build
 
     return {dbms: factory(dbms) for dbms in ("postgres", "mongodb", "cassandra", "redis", "neo4j")}
@@ -189,7 +223,7 @@ def test_a_write_failure_names_the_failed_dbms_and_those_already_written(tmp_pat
     written = []
     factories = {**_factories(written), "redis": lambda cfg: _FailingSink("redis", written)}
     with pytest.raises(ImportExecutionError) as exc:
-        run_import(cfg, sink_factories=factories)
+        run_import(cfg, sink_factories=factories, rollback=False)
     assert str(exc.value) == (
         "Write to redis failed (RuntimeError: the DBMS went away); already written: postgres; "
         "redis may be partly written."
@@ -212,7 +246,7 @@ def test_a_business_error_of_a_sink_is_not_wrapped(tmp_path):
         raise ImportExecutionError("Redis connection failed: refused")
 
     with pytest.raises(ImportExecutionError) as exc:
-        run_import(cfg, sink_factories={**_factories(), "redis": refusing})
+        run_import(cfg, sink_factories={**_factories(), "redis": refusing}, rollback=False)
     assert str(exc.value) == "Redis connection failed: refused"
 
 
@@ -354,7 +388,7 @@ def test_metrics_have_infer_validate_and_one_write_per_dbms(tmp_path):
     cfg = _events(tmp_path, n=10)
     collector = MetricsCollector()
 
-    run_import(cfg, sink_factories=_factories(), collector=collector)
+    run_import(cfg, sink_factories=_factories(), collector=collector, rollback=False)
 
     assert [(m.dbms, m.entity, m.phase, m.rows) for m in collector.entries()] == [
         ("(sources)", "*", "infer", 10),
@@ -560,7 +594,7 @@ def test_a_real_import_stops_before_reading_data_when_a_dbms_is_down(monkeypatch
 
 def test_the_write_passes_a_preview_to_the_orchestrator(monkeypatch, capsys):
     """The data display hangs off the write: run_import wires an on_batch."""
-    def fake_stream(plan, *, sink_factories, on_batch=None, collector=None):
+    def fake_stream(plan, *, sink_factories, on_batch=None, collector=None, journal=None):
         assert on_batch is not None
         on_batch("redis", "user_session", pd.DataFrame({"id": range(3)}))
         return StreamCounts(written={"redis": {"user_session": 3}},
@@ -617,3 +651,408 @@ def test_start_commands_are_never_wrapped(monkeypatch, capsys):
     out = capsys.readouterr().out
     line = next(l for l in out.splitlines() if "docker compose -f" in l)
     assert line.rstrip().endswith("up -d --wait redis")
+
+
+# --- rollback journal ---------------------------------------------------------------
+
+
+_CONNECTIONS_PG_REDIS = {k: _CONNECTIONS[k] for k in ("postgres", "redis")}
+
+
+def _header(cfg, run_id="20261205-101010-abcdef", dbms=("postgres",), host=None,
+            dbms_config_path=None):
+    known = dbms_config_path if dbms_config_path and Path(dbms_config_path).is_file() else None
+    merged = load_config(cfg, known)
+    targets = {d: target_identity(d, merged[d]) for d in dbms}
+    if host is not None:
+        targets["postgres"] = {**targets["postgres"], "host": host}
+    started = datetime.strptime(run_id[:15], "%Y%m%d-%H%M%S").isoformat()
+    return JournalHeader(
+        run_id, started, str(cfg), str(dbms_config_path or cfg.with_name("dbms_config.json")),
+        list(dbms), targets,
+    )
+
+
+def _running(cfg, **kw):
+    """The journal of a run still going on: this test holds its lock."""
+    journal = RunJournal.create(journal_root(), _header(cfg, **kw))
+    for d in kw.get("dbms", ("postgres",)):
+        journal.append(DbmsStarted(d))
+        journal.append(BatchImage(d, BeforeImage("rows", "events", ("id",), [(1,)], [])))
+    return journal
+
+
+def _pending(cfg, **kw):
+    """The journal of a run that died: nobody holds it."""
+    journal = _running(cfg, **kw)
+    journal.release()  # also closes the handle, which would keep Windows from removing the folder
+    return journal
+
+
+def _journal_is_empty():
+    return not journal_root().exists() or not any(journal_root().iterdir())
+
+
+class _Boom(_FakeSink):
+    def __init__(self, dbms, exc):
+        super().__init__(dbms, [])
+        self._exc = exc
+
+    def write_batch(self, partition_name, binding, batch):
+        raise self._exc
+
+
+def test_an_import_refuses_to_start_with_a_pending_journal(tmp_path):
+    cfg = _events(tmp_path)
+    _pending(cfg)
+    built = []
+    with pytest.raises(PendingRollbackError, match="20261205-101010-abcdef.*--rollback"):
+        run_import(cfg, sink_factories=_factories(built=built))
+    assert built == []
+
+
+def test_an_import_refuses_to_start_while_another_one_is_running(tmp_path):
+    cfg = _events(tmp_path)
+    live = _running(cfg)
+    built = []
+    with pytest.raises(ImportExecutionError,
+                       match=r"Another import is running.*20261205-101010-abcdef") as exc:
+        run_import(cfg, sink_factories=_factories(built=built))
+    assert "--rollback" not in str(exc.value)
+    assert built == [] and live.path.exists()
+    live.release()
+
+
+def test_a_pending_journal_blocks_an_import_without_rollback_too(tmp_path):
+    cfg = _events(tmp_path)
+    _pending(cfg)
+    with pytest.raises(PendingRollbackError, match="polyglotimportcsv --config .*--rollback"):
+        run_import(cfg, sink_factories=_factories(), rollback=False)
+
+
+def test_a_dry_run_ignores_a_pending_journal_and_creates_none(tmp_path):
+    cfg = _events(tmp_path)
+    _pending(cfg)
+    before = sorted(p.name for p in journal_root().iterdir())
+    run_import(cfg, dry_run=True)
+    assert sorted(p.name for p in journal_root().iterdir()) == before
+
+
+def test_a_dry_run_creates_no_journal(tmp_path):
+    run_import(_events(tmp_path), dry_run=True)
+    assert _journal_is_empty()
+
+
+def test_a_successful_import_removes_its_journal(tmp_path, capsys):
+    run_import(_events(tmp_path), sink_factories=_factories())
+    assert find_pending(journal_root()) == [] and not any(journal_root().iterdir())
+    out = capsys.readouterr().out
+    assert "Rollback journal" in out and "bytes, removed" in out
+
+
+def test_the_journal_header_records_the_run_and_the_targets(tmp_path, monkeypatch):
+    cfg = _events(tmp_path)
+    seen = {}
+    real = RunJournal.create.__func__
+
+    def spy(cls, root, header):
+        seen["header"] = header
+        return real(cls, root, header)
+
+    monkeypatch.setattr(RunJournal, "create", classmethod(spy))
+    run_import(cfg, sink_factories=_factories())
+    header = seen["header"]
+    merged = load_config(cfg)
+    assert header.dbms_order == ["postgres", "redis"]
+    assert header.targets == {d: target_identity(d, merged[d]) for d in ("postgres", "redis")}
+    assert header.config_path == str(cfg.resolve())
+    assert header.dbms_config_path == str((tmp_path / "dbms_config.json").resolve())
+
+
+def test_a_failed_write_is_rolled_back_and_reported(tmp_path, capsys, caplog):
+    cfg = _events(tmp_path)
+    sinks = {}
+    factories = {**_factories(sinks=sinks),
+                 "redis": lambda c: _Boom("redis", RuntimeError("boom"))}
+    with pytest.raises(ImportExecutionError, match=r"boom.*Rolled back: .*postgres"):
+        run_import(cfg, sink_factories=factories)
+    assert any(s.undone for s in sinks["postgres"])
+    assert find_pending(journal_root()) == []
+    assert "partly written — rolling back" in caplog.text
+    out = capsys.readouterr().out
+    assert "rollback" in out  # the metrics table carries the rollback rows
+    assert re.search(r"Rollback journal: \d+ bytes, removed", out)  # spec §6: path and size
+
+
+def test_a_business_error_other_than_a_write_failure_is_rolled_back_too(tmp_path):
+    cfg = _events(tmp_path)
+    sinks = {}
+    factories = {**_factories(sinks=sinks),
+                 "redis": lambda c: _Boom("redis", MappingError("unknown column 'x'"))}
+    with pytest.raises(ImportExecutionError, match=r"(?s)unknown column 'x'.*Rolled back: .*postgres"):
+        run_import(cfg, sink_factories=factories)
+    assert any(s.undone for s in sinks["postgres"])
+    assert find_pending(journal_root()) == []
+
+
+def test_ctrl_c_right_after_the_journal_is_created_still_rolls_back(tmp_path, monkeypatch):
+    cfg = _events(tmp_path)
+
+    seen = []
+
+    def interrupt(label, value):
+        if label == "Rollback journal" and not seen:  # the first one: the journal was just created
+            seen.append(value)
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(runner, "kv", interrupt)
+    with pytest.raises(ImportExecutionError, match="Interrupted"):
+        run_import(cfg, sink_factories=_factories())
+    assert find_pending(journal_root()) == []
+
+
+def test_ctrl_c_during_the_write_is_rolled_back(tmp_path):
+    cfg = _events(tmp_path)
+    sinks = {}
+    factories = {**_factories(sinks=sinks),
+                 "redis": lambda c: _Boom("redis", KeyboardInterrupt())}
+    with pytest.raises(ImportExecutionError, match="Interrupted.*Rolled back"):
+        run_import(cfg, sink_factories=factories)
+    assert any(s.undone for s in sinks["postgres"])
+    assert find_pending(journal_root()) == []
+
+
+def test_a_failed_rollback_leaves_the_journal_pending_and_says_so(tmp_path, capsys):
+    cfg = _events(tmp_path)
+
+    class _CannotUndo(_FakeSink):
+        def undo_image(self, image):
+            raise RuntimeError("cannot undo")
+
+    factories = {**_factories(),
+                 "postgres": lambda c: _CannotUndo("postgres", []),
+                 "redis": lambda c: _Boom("redis", RuntimeError("boom"))}
+    with pytest.raises(ImportExecutionError, match=r"(?s)boom.*Still pending: postgres.*--rollback"):
+        run_import(cfg, sink_factories=factories)
+    assert len(find_pending(journal_root())) == 1
+    assert re.search(r"Rollback journal: \d+ bytes, kept in", capsys.readouterr().out)
+
+
+def test_a_keyboard_interrupt_during_the_rollback_propagates_and_keeps_the_journal(tmp_path):
+    cfg = _events(tmp_path)
+
+    class _Interrupted(_FakeSink):
+        def undo_image(self, image):
+            raise KeyboardInterrupt
+
+    factories = {**_factories(),
+                 "postgres": lambda c: _Interrupted("postgres", []),
+                 "redis": lambda c: _Boom("redis", RuntimeError("boom"))}
+    with pytest.raises(KeyboardInterrupt):
+        run_import(cfg, sink_factories=factories)
+    assert len(find_pending(journal_root())) == 1
+
+
+def test_a_ctrl_c_right_after_a_successful_write_leaves_no_pending_journal(tmp_path, monkeypatch):
+    def interrupt(self):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(runner.StreamDataPreview, "finish", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        run_import(_events(tmp_path), sink_factories=_factories())
+    # the write had finished: --rollback must not be offered an import that succeeded
+    assert find_journals(journal_root()) == ([], [])
+
+
+def test_a_journal_that_cannot_be_created_is_a_clear_error(tmp_path, monkeypatch):
+    def refuse(cls, root, header):
+        raise PermissionError(13, "Access is denied", str(root))
+
+    monkeypatch.setattr(RunJournal, "create", classmethod(refuse))
+    built = []
+    with pytest.raises(ImportExecutionError, match="rollback journal") as exc:
+        run_import(_events(tmp_path), sink_factories=_factories(built=built))
+    assert str(journal_root()) in str(exc.value) and built == []
+
+
+@pytest.mark.parametrize("command", ["import", "rollback"])
+def test_a_journal_folder_that_cannot_be_read_is_a_clear_error(tmp_path, monkeypatch, command):
+    def refuse(root):
+        raise PermissionError(13, "Access is denied", str(root))
+
+    monkeypatch.setattr(runner, "find_journals", refuse)
+    cfg = _events(tmp_path)
+    with pytest.raises(ImportExecutionError, match="rollback journal folder") as exc:
+        if command == "import":
+            run_import(cfg, sink_factories=_factories())
+        else:
+            run_rollback(cfg, sink_factories=_factories())
+    assert str(journal_root()) in str(exc.value)
+
+
+def test_a_failure_without_a_journal_is_not_rolled_back(tmp_path):
+    cfg = _events(tmp_path)
+    factories = {**_factories(), "redis": lambda c: _Boom("redis", RuntimeError("boom"))}
+    with pytest.raises(ImportExecutionError) as exc:
+        run_import(cfg, sink_factories=factories, rollback=False)
+    assert "Rolled back" not in str(exc.value)
+
+
+def test_no_rollback_writes_no_journal_and_warns(tmp_path, caplog):
+    run_import(_events(tmp_path), sink_factories=_factories(), rollback=False)
+    assert "Rollback is off" in caplog.text
+    assert not journal_root().exists()
+
+
+def test_a_journal_that_cannot_be_removed_is_reported_with_its_folder(tmp_path, monkeypatch, capsys, caplog):
+    def refuse(self):
+        raise PermissionError("locked")
+
+    monkeypatch.setattr(RunJournal, "delete", refuse)
+    run_import(_events(tmp_path), sink_factories=_factories())
+    assert "bytes, removed" not in capsys.readouterr().out
+    assert "could not be removed" in caplog.text and str(journal_root()) in caplog.text
+
+
+def test_the_benchmark_records_the_journal_size_and_the_rollback_rows(tmp_path, monkeypatch):
+    cfg = _events(tmp_path)
+    saved, records = {}, []
+
+    def fake_write(collector, meta, *a, **k):
+        saved.update(meta)
+        records.extend(collector.to_records())
+        return tmp_path / "b.json", tmp_path / "b.csv"
+
+    monkeypatch.setattr(runner.metrics, "write_benchmark_files", fake_write)
+    run_import(cfg, sink_factories=_factories(), benchmark=True)
+    assert saved["journal_bytes"] > 0
+    assert any(r["phase"] == "journal" for r in records)
+
+    saved.clear(), records.clear()
+    factories = {**_factories(), "redis": lambda c: _Boom("redis", RuntimeError("boom"))}
+    with pytest.raises(ImportExecutionError):
+        run_import(cfg, sink_factories=factories, benchmark=True)
+    assert saved["journal_bytes"] > 0
+    assert {"journal", "rollback"} <= {r["phase"] for r in records}
+
+
+def test_run_rollback_refuses_another_target(tmp_path):
+    cfg = _events(tmp_path)
+    _pending(cfg, host="10.0.0.9")
+    built = []
+    with pytest.raises(ConfigError, match="not the one the interrupted run wrote to"):
+        run_rollback(cfg, sink_factories=_factories(built=built))
+    assert len(find_pending(journal_root())) == 1 and built == []
+
+
+def test_run_rollback_checks_every_journal_before_touching_any_dbms(tmp_path):
+    cfg = _events(tmp_path)
+    _pending(cfg, run_id="20261205-101010-aaaaaa")
+    _pending(cfg, run_id="20261205-111111-bbbbbb", host="10.0.0.9")
+    built = []
+    with pytest.raises(ConfigError, match="not the one the interrupted run wrote to"):
+        run_rollback(cfg, sink_factories=_factories(built=built))
+    assert built == [] and len(find_pending(journal_root())) == 2
+
+
+def test_run_rollback_refuses_a_dbms_the_config_does_not_have(tmp_path):
+    cfg = _events(tmp_path)
+    header = _header(cfg)
+    RunJournal.create(journal_root(), JournalHeader(
+        header.run_id, header.started_at, header.config_path, header.dbms_config_path,
+        ["mongodb"], {"mongodb": {"uri": "mongodb://127.0.0.1:27017", "database": "t"}},
+    ))
+    built = []
+    with pytest.raises(ConfigError, match="not the one the interrupted run wrote to"):
+        run_rollback(cfg, sink_factories=_factories(built=built))
+    assert built == []
+
+
+def test_run_rollback_never_undoes_a_running_import(tmp_path):
+    cfg = _events(tmp_path)
+    live = _running(cfg)
+    built = []
+    with pytest.raises(ImportExecutionError, match=r"running.*20261205-101010-abcdef"):
+        run_rollback(cfg, sink_factories=_factories(built=built))
+    assert built == [] and live.path.exists()
+    live.release()
+    assert [r.ok for r in run_rollback(cfg, sink_factories=_factories(built=built))] == [True]
+    assert built == ["postgres"] and _journal_is_empty()
+
+
+def test_run_rollback_with_nothing_pending_is_a_no_op(tmp_path, capsys):
+    built = []
+    assert run_rollback(_events(tmp_path), sink_factories=_factories(built=built)) == []
+    assert "Nothing to roll back" in capsys.readouterr().out and built == []
+
+
+def test_run_rollback_undoes_every_pending_journal_newest_first(tmp_path):
+    cfg = _events(tmp_path)
+    _pending(cfg, run_id="20261205-101010-aaaaaa")
+    j2 = _pending(cfg, run_id="20261205-111111-bbbbbb")
+    order = []
+
+    def build(dbms_cfg):
+        order.append(find_pending(journal_root())[-1].header.run_id)
+        return _FakeSink("postgres", [])
+
+    results = run_rollback(cfg, sink_factories={"postgres": build})
+    assert [r.ok for r in results] == [True, True]
+    assert order == ["20261205-111111-bbbbbb", "20261205-101010-aaaaaa"]
+    assert not j2.path.exists() and _journal_is_empty()
+
+
+def test_run_rollback_fails_when_a_dbms_stays_pending(tmp_path):
+    cfg = _events(tmp_path)
+    _pending(cfg)
+
+    def refuse(dbms_cfg):
+        raise ConnectionError("refused")
+
+    with pytest.raises(ImportExecutionError, match=r"(?s)Still pending: postgres.*--rollback"):
+        run_rollback(cfg, sink_factories={"postgres": refuse})
+    assert len(find_pending(journal_root())) == 1
+
+
+def test_run_rollback_uses_the_connection_file_of_the_journal(tmp_path):
+    cfg = _events(tmp_path)
+    other = tmp_path / "elsewhere.json"
+    other.write_text(json.dumps({"version": 1, **_CONNECTIONS_PG_REDIS}), encoding="utf-8")
+    (tmp_path / "dbms_config.json").write_text(
+        json.dumps({"version": 1, **_CONNECTIONS_PG_REDIS, "postgres": {"connection": {"host": "10.0.0.9"}}}),
+        encoding="utf-8",
+    )
+    _pending(cfg, dbms_config_path=other)
+    # the default file points elsewhere, the registered one matches: the registered one wins
+    results = run_rollback(cfg, sink_factories=_factories())
+    assert [r.ok for r in results] == [True]
+
+
+def test_run_rollback_falls_back_to_the_default_when_the_registered_file_is_gone(tmp_path):
+    cfg = _events(tmp_path)
+    _pending(cfg, dbms_config_path=tmp_path / "gone.json")
+    results = run_rollback(cfg, sink_factories=_factories())
+    assert [r.ok for r in results] == [True]
+
+
+def test_an_explicit_connection_file_beats_the_one_of_the_journal(tmp_path):
+    cfg = _events(tmp_path)
+    other = tmp_path / "elsewhere.json"
+    other.write_text(
+        json.dumps({"version": 1, **_CONNECTIONS_PG_REDIS, "postgres": {"connection": {"host": "10.0.0.9"}}}),
+        encoding="utf-8")
+    _pending(cfg)  # registered: the default file, host 127.0.0.1
+    with pytest.raises(ConfigError, match="not the one the interrupted run wrote to"):
+        run_rollback(cfg, dbms_config_path=other, sink_factories=_factories())
+
+
+def test_a_journal_that_cannot_be_removed_after_the_rollback_is_reported(tmp_path, monkeypatch, caplog):
+    cfg = _events(tmp_path)
+    journal = _pending(cfg)
+
+    def refuse(self):
+        raise PermissionError("locked")
+
+    monkeypatch.setattr(RunJournal, "delete", refuse)
+    run_rollback(cfg, sink_factories=_factories())
+    assert "could not be removed" in caplog.text and str(journal.path) in caplog.text

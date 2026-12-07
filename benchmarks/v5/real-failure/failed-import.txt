@@ -1,0 +1,147 @@
+    Log file: D:\UFSC\TCC1\polyglot-import-csv\logs\polyglotimportcsv_20261206_235252.log
+
+───────────────────────────────────────────────────────────────────────────────
+  Polyglot Import CSV
+  mode: import
+───────────────────────────────────────────────────────────────────────────────
+  → Load config data\ecommerce\import_config.json
+    5 DBMS configured: postgres, mongodb, cassandra, redis, neo4j
+  → Check sources
+  → Validate mappings
+  → Check DBMS
+┌───────────┬─────────────────┬────────┐
+│ DBMS      │ Endpoint        │ Status │
+├───────────┼─────────────────┼────────┤
+│ postgres  │ 127.0.0.1:5432  │ up     │
+│ mongodb   │ 127.0.0.1:27017 │ up     │
+│ cassandra │ 127.0.0.1:9042  │ up     │
+│ redis     │ 127.0.0.1:6379  │ up     │
+│ neo4j     │ 127.0.0.1:7687  │ up     │
+└───────────┴─────────────────┴────────┘
+    Read block: 24 MB (auto: largest source read whole (23.9 MB); 844 MB free)
+    Write batch: 2048 rows (auto)
+  → Infer types
+  → Validate data
+    Rollback journal: %LOCALAPPDATA%\polyglotimportcsv\journal\20261206-235310-604c99
+  → Write
+WARNING  cassandra: 280/2048 row(s) failed, retrying (attempt 1/3)             
+WARNING  cassandra: 280/280 row(s) failed, retrying (attempt 2/3)              
+WARNING  cassandra: 280/280 row(s) failed, retrying (attempt 3/3)              
+WARNING  Cassandra write failed for 280 row(s) after 4 attempt(s):             
+         ['3e9cf4eb-21c3-7b92-f7eb-3dccfb6a553d', datetime.datetime(2023, 11,  
+         25, 9, 36, 35, tzinfo=datetime.timezone.utc), 'purchase', 99,         
+         'ORD2061', None, ''] -> ('Unable to complete the operation against any
+         hosts', {}). Raise connection.request_timeout, or give the node more  
+         heap, if this repeats under load — rolling back                       
+  → Roll back
+ERROR    Control connection failed to connect, shutting down Cluster:          
+         Traceback (most recent call last):                                    
+           File                                                                
+         "D:\UFSC\TCC1\polyglot-import-csv\src\polyglotimportcsv\runner.py",   
+         line 441, in run_import                                               
+             counts = run_stream_import(                                       
+                 plan,                                                         
+             ...<3 lines>...                                                   
+                 journal=journal,                                              
+             )                                                                 
+           File                                                                
+         "D:\UFSC\TCC1\polyglot-import-csv\src\polyglotimportcsv\stream_runner.
+         py", line 340, in run_stream_import                                   
+             one = run_single_pass(own, {dbms: sink}, on_batch=on_batch)       
+           File                                                                
+         "D:\UFSC\TCC1\polyglot-import-csv\src\polyglotimportcsv\stream_runner.
+         py", line 280, in run_single_pass                                     
+             stream.feed(source, chunk)                                        
+             ~~~~~~~~~~~^^^^^^^^^^^^^^^                                        
+           File                                                                
+         "D:\UFSC\TCC1\polyglot-import-csv\src\polyglotimportcsv\stream_runner.
+         py", line 214, in feed                                                
+             _flush_ready(                                                     
+             ~~~~~~~~~~~~^                                                     
+                 partition_name, self._buffers, self._partition_binding,       
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^       
+                 self._seen_partitions, self.written, self.sink,               
+         self._batch[ename],                                                   
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+         ^^^^^                                                                 
+                 notify=self._notify,                                          
+                 ^^^^^^^^^^^^^^^^^^^^                                          
+             )                                                                 
+             ^                                                                 
+           File                                                                
+         "D:\UFSC\TCC1\polyglot-import-csv\src\polyglotimportcsv\stream_runner.
+         py", line 77, in _flush_ready                                         
+             sink.write_batch(partition_name, binding, to_write)               
+             ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^               
+           File                                                                
+         "D:\UFSC\TCC1\polyglot-import-csv\src\polyglotimportcsv\journaled_sink
+         .py", line 96, in write_batch                                         
+             return self._sink.write_batch(partition_name, binding, batch)     
+                    ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^     
+           File                                                                
+         "D:\UFSC\TCC1\polyglot-import-csv\src\polyglotimportcsv\sinks\cassandr
+         a_sink.py", line 88, in write_batch                                   
+             return _write_batched(self._session, prepared, params_list, lambda
+         n: None, concurrency=64)                                              
+           File                                                                
+         "D:\UFSC\TCC1\polyglot-import-csv\src\polyglotimportcsv\importers\cass
+         andra_importer.py", line 255, in _write_batched                       
+             raise ImportExecutionError(                                       
+             ...<5 lines>...                                                   
+             )                                                                 
+         polyglotimportcsv.business_exception.ImportExecutionError: Cassandra  
+         write failed for 280 row(s) after 4 attempt(s):                       
+         ['3e9cf4eb-21c3-7b92-f7eb-3dccfb6a553d', datetime.datetime(2023, 11,  
+         25, 9, 36, 35, tzinfo=datetime.timezone.utc), 'purchase', 99,         
+         'ORD2061', None, ''] -> ('Unable to complete the operation against any
+         hosts', {}). Raise connection.request_timeout, or give the node more  
+         heap, if this repeats under load.                                     
+                                                                               
+         During handling of the above exception, another exception occurred:   
+                                                                               
+         Traceback (most recent call last):                                    
+           File "cassandra/cluster.py", line 1741, in                          
+         cassandra.cluster.Cluster.connect                                     
+           File "cassandra/cluster.py", line 3636, in                          
+         cassandra.cluster.ControlConnection.connect                           
+             self._set_new_connection(self._reconnect_internal())              
+           File "cassandra/cluster.py", line 3681, in                          
+         cassandra.cluster.ControlConnection._reconnect_internal               
+             raise NoHostAvailable("Unable to connect to any servers", errors) 
+         cassandra.cluster.NoHostAvailable: ('Unable to connect to any         
+         servers', {'127.0.0.1:9042': ConnectionRefusedError(10061, "Tried     
+         connecting to [('127.0.0.1', 9042)]. Last error: Nenhuma conexão pôde 
+         ser feita porque a máquina de destino as recusou ativamente")})       
+WARNING  Rollback of cassandra failed and stays pending: ImportExecutionError: 
+         Cassandra connection failed: ('Unable to connect to any servers',     
+         {'127.0.0.1:9042': ConnectionRefusedError(10061, "Tried connecting to 
+         [('127.0.0.1', 9042)]. Last error: Nenhuma conexão pôde ser feita     
+         porque a máquina de destino as recusou ativamente")})                 
+    Rolled back mongodb: 16529 records restored.
+    Rolled back postgres: 20409 records restored.
+Import metrics
+┌───────────┬────────┬──────────┬───────┬─────────┬────────┐
+│ dbms      │ entity │ phase    │  rows │ seconds │ rows/s │
+├───────────┼────────┼──────────┼───────┼─────────┼────────┤
+│ (sources) │ *      │ infer    │ 32768 │   5.068 │   6466 │
+│ (all)     │ *      │ validate │ 32768 │  12.761 │   2568 │
+│ postgres  │ *      │ write    │ 24137 │   3.570 │   6761 │
+│ postgres  │ *      │ journal  │ 20409 │   0.486 │  41978 │
+│ mongodb   │ *      │ write    │ 16529 │   9.900 │   1670 │
+│ mongodb   │ *      │ journal  │ 16529 │   1.728 │   9567 │
+│ mongodb   │ *      │ rollback │ 16529 │   1.967 │   8403 │
+│ postgres  │ *      │ rollback │ 20409 │   2.407 │   8478 │
+└───────────┴────────┴──────────┴───────┴─────────┴────────┘
+ERROR    Cassandra write failed for 280 row(s) after 4 attempt(s):             
+         ['3e9cf4eb-21c3-7b92-f7eb-3dccfb6a553d', datetime.datetime(2023, 11,  
+         25, 9, 36, 35, tzinfo=datetime.timezone.utc), 'purchase', 99,         
+         'ORD2061', None, ''] -> ('Unable to complete the operation against any
+         hosts', {}). Raise connection.request_timeout, or give the node more  
+         heap, if this repeats under load. Rolled back: mongodb, postgres.     
+         Still pending: cassandra (ImportExecutionError: Cassandra connection  
+         failed: ('Unable to connect to any servers', {'127.0.0.1:9042':       
+         ConnectionRefusedError(10061, "Tried connecting to [('127.0.0.1',     
+         9042)]. Last error: Nenhuma conexão pôde ser feita porque a máquina de
+         destino as recusou ativamente")})).                                   
+         Fix the cause and run: polyglotimportcsv --config                     
+         data/ecommerce/import_config.json --rollback                          

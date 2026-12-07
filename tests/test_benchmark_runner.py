@@ -6,6 +6,7 @@ import pytest
 
 from polyglotimportcsv import benchmark_data as bdata
 from polyglotimportcsv import benchmark_runner as brun
+from polyglotimportcsv.business_exception import ImportExecutionError
 from polyglotimportcsv.benchmark_results import median_results
 from polyglotimportcsv.stream_source import DEFAULT_CHUNK_MB
 
@@ -60,7 +61,7 @@ def test_run_matrix_iterates_and_cleans_before_import(tmp_path):
     cleaners = {"postgres": make_cleaner("postgres")}
 
     def fake_importer(config_path, *, dbms_config_path, collector, show_data,
-                      only, source_overrides, chunk_size_mb, batch_size):
+                      only, source_overrides, chunk_size_mb, batch_size, rollback):
         events.append(("import", str(config_path), tuple(sorted(source_overrides))))
         assert chunk_size_mb == DEFAULT_CHUNK_MB
         collector.record("postgres", "products", "write", rows=100, seconds=0.1)
@@ -107,7 +108,7 @@ def test_repetitions_sweep_the_whole_matrix_instead_of_repeating_one_cell(tmp_pa
     seen = []
 
     def fake_importer(config_path, *, dbms_config_path, collector, show_data,
-                      only, source_overrides, chunk_size_mb, batch_size):
+                      only, source_overrides, chunk_size_mb, batch_size, rollback):
         seen.append(Path(config_path).name)
         collector.record("postgres", "products", "write", rows=100, seconds=0.1)
         return []
@@ -135,7 +136,7 @@ def test_datasets_are_prepared_before_the_first_import(tmp_path):
     events = []
 
     def fake_importer(config_path, *, dbms_config_path, collector, show_data,
-                      only, source_overrides, chunk_size_mb, batch_size):
+                      only, source_overrides, chunk_size_mb, batch_size, rollback):
         events.append("import")
         return []
 
@@ -159,7 +160,7 @@ def test_on_run_fires_after_each_import_and_survives_a_crash(tmp_path):
     seen: list[int] = []
 
     def fake_importer(config_path, *, dbms_config_path, collector, show_data,
-                      only, source_overrides, chunk_size_mb, batch_size):
+                      only, source_overrides, chunk_size_mb, batch_size, rollback):
         collector.record("postgres", "products", "write", rows=100, seconds=0.1)
         if len(seen) == 2:
             raise RuntimeError("DBMS blew up")
@@ -184,7 +185,7 @@ def test_run_matrix_builds_mode_overrides(tmp_path):
     seen = []
 
     def fake_importer(config_path, *, dbms_config_path, collector, show_data,
-                      only, source_overrides, chunk_size_mb, batch_size):
+                      only, source_overrides, chunk_size_mb, batch_size, rollback):
         seen.append((Path(config_path).name, set(source_overrides)))
         return []
 
@@ -245,7 +246,7 @@ def test_matrix_sweeps_chunk_sizes_and_labels_runs(tmp_path):
     seen = []
 
     def fake_importer(config_path, *, dbms_config_path, collector, show_data,
-                      only, source_overrides, chunk_size_mb, batch_size):
+                      only, source_overrides, chunk_size_mb, batch_size, rollback):
         seen.append(chunk_size_mb)
         collector.record("postgres", "products", "write", rows=100, seconds=0.1)
         return []
@@ -267,7 +268,7 @@ def test_matrix_sweeps_chunk_sizes_and_labels_runs(tmp_path):
 
 def test_run_matrix_records_peak_memory(tmp_path):
     def fake_importer(config_path, *, dbms_config_path, collector, show_data,
-                      only, source_overrides, chunk_size_mb, batch_size):
+                      only, source_overrides, chunk_size_mb, batch_size, rollback):
         # Allocate something inside the timed/traced region so peak > 0.
         _ = [0] * 200_000
         collector.record("postgres", "products", "write", rows=100, seconds=0.1)
@@ -379,7 +380,7 @@ def _auto_matrix(tmp_path, monkeypatch, *, free, auto_chunks, auto_chunk):
     monkeypatch.setattr(brun, "available_mb", lambda: memory_reads.append(1) or free)
 
     def fake_importer(config_path, *, dbms_config_path, collector, show_data,
-                      only, source_overrides, chunk_size_mb, batch_size):
+                      only, source_overrides, chunk_size_mb, batch_size, rollback):
         imports.append(chunk_size_mb)
         collector.record("postgres", "products", "write", rows=10, seconds=0.1)
         return []
@@ -473,3 +474,210 @@ def test_only_is_normalized_like_the_cli(tmp_path, monkeypatch):
     )
     assert ruled == [["postgres"]]
     assert cleaned == [1]
+
+
+# --- scenarios, rollback modes and injected failure (undo journal campaign) ---
+
+_THREE = {"postgres": {}, "mongodb": {}, "cassandra": {}}
+
+
+def _matrix(tmp_path, importer, **kw):
+    params = dict(
+        sizes=[1000], modes=["multi"], repetitions=1,
+        dbms_config_path=None, config_dir="data/ecommerce", data_dir=tmp_path,
+        seed=42, only=None, cleaners={},
+        importer=importer, load_cfg=lambda c, s: _THREE,
+        generate=lambda out_dir, rows, seed, mode, value_seed=None: None,
+    )
+    params.update(kw)
+    return brun.run_matrix(**params)
+
+
+def test_repeated_scenario_preloads_without_journal_and_measures_the_second_import(tmp_path):
+    calls, events = [], []
+
+    def importer(config_path, **kw):
+        calls.append(kw)
+        events.append("import")
+        kw["collector"].record("postgres", "products", "write", rows=100, seconds=0.1)
+        return []
+
+    labeled = _matrix(tmp_path, importer, scenarios=("repeated",),
+                      cleaners={"postgres": lambda block: events.append("clean")})
+
+    base = brun._overrides("multi", tmp_path / "1000")
+    changed = brun._overrides("multi", tmp_path / "1000-v43")
+    assert events == ["clean", "import", "import"]
+    assert calls[0]["rollback"] is False and calls[0]["source_overrides"] == base
+    assert calls[1]["rollback"] is True and calls[1]["source_overrides"] == changed
+    assert calls[1]["collector"] is not calls[0]["collector"]
+    assert len(labeled) == 1 and labeled[0]["scenario"] == "repeated"
+    assert len(labeled[0]["records"]) == 1  # only the measured import is recorded
+
+
+def test_the_value_seed_dataset_is_generated_with_seed_plus_one(tmp_path):
+    seen = []
+
+    def generate(out_dir, rows, seed, mode, value_seed=None):
+        seen.append((Path(out_dir).name, seed, mode, value_seed))
+
+    _matrix(tmp_path, lambda *a, **k: [], scenarios=("repeated",), generate=generate)
+    assert seen == [("1000", 42, "multi", None), ("1000-v43", 42, "multi", 43)]
+
+
+def test_initial_scenario_generates_no_value_seed_dataset(tmp_path):
+    seen = []
+    _matrix(tmp_path, lambda *a, **k: [],
+            generate=lambda out_dir, rows, seed, mode: seen.append(Path(out_dir).name))
+    assert seen == ["1000"]
+
+
+def test_ensure_dataset_keeps_the_value_seed_dataset_apart(tmp_path):
+    calls = []
+
+    def generate(out_dir, rows, seed, mode, value_seed=None):
+        calls.append((Path(out_dir).name, value_seed))
+
+    assert brun._ensure_dataset(tmp_path, 1000, 42, "multi", generate, value_seed=43) \
+        == tmp_path / "1000-v43"
+    assert brun._ensure_dataset(tmp_path, 1000, 42, "multi", generate) == tmp_path / "1000"
+    assert calls == [("1000-v43", 43), ("1000", None)]
+
+
+def test_rollback_modes_are_a_matrix_axis(tmp_path):
+    flags = []
+
+    def importer(config_path, **kw):
+        flags.append(kw["rollback"])
+        return []
+
+    runs = _matrix(tmp_path, importer, rollback_modes=(True, False), repetitions=2)
+    assert sorted({(r["scenario"], r["rollback"]) for r in runs}) == [
+        ("initial", False), ("initial", True)]
+    assert flags == [True, False, True, False]
+    assert all(r["failure"] is None for r in runs)
+
+
+def test_default_matrix_is_one_initial_run_with_the_journal(tmp_path):
+    runs = _matrix(tmp_path, lambda *a, **k: [])
+    assert [(r["scenario"], r["rollback"], r["failure"]) for r in runs] == [("initial", True, None)]
+
+
+class _FakeSink:
+    def __init__(self, name):
+        self.name = name
+
+    def write_batch(self, partition_name, binding, batch):
+        return 0
+
+    def close(self):
+        pass
+
+
+def _fake_factories(monkeypatch):
+    monkeypatch.setattr(brun, "default_sink_factories",
+                        lambda: {n: (lambda cfg, n=n: _FakeSink(n)) for n in _THREE})
+
+
+def _failing_importer(runs_seen):
+    """Drives the sink the injected failure wraps, as the engine would, then reports."""
+    def importer(config_path, **kw):
+        factories = kw["sink_factories"]
+        outcome = {}
+        for dbms in _THREE:
+            sink = factories[dbms]({})
+            try:
+                sink.write_batch("p", None, [])
+                sink.write_batch("p", None, [])
+                sink.close()
+            except ImportExecutionError:
+                outcome[dbms] = "failed"
+        runs_seen.append(outcome)
+        if outcome:
+            kw["collector"].record(next(iter(outcome)), "*", "rollback", rows=10, seconds=0.2)
+            raise ImportExecutionError("injected failure. Rolled back: ...")
+        return []
+    return importer
+
+
+def test_failure_runs_inject_into_the_planned_dbms_and_keep_the_rollback_metric(
+        tmp_path, monkeypatch):
+    _fake_factories(monkeypatch)
+    seen = []
+    runs = _matrix(tmp_path, _failing_importer(seen), failure="middle")
+    assert seen == [{"mongodb": "failed"}]  # index 3 // 2 = 1 in the DBMS order
+    assert runs[0]["failure"] == "middle"
+    assert any(r["phase"] == "rollback" for r in runs[0]["records"])
+
+    seen.clear()
+    runs = _matrix(tmp_path, _failing_importer(seen), failure="end")
+    assert seen == [{"cassandra": "failed"}]  # the last DBMS, failing in close()
+    assert runs[0]["failure"] == "end"
+
+
+def test_failure_uses_the_dbms_order_not_the_order_of_only(tmp_path, monkeypatch):
+    _fake_factories(monkeypatch)
+    seen = []
+    _matrix(tmp_path, _failing_importer(seen), failure="end", only=["cassandra", "postgres"])
+    assert seen == [{"cassandra": "failed"}]
+
+
+def test_every_injected_run_gets_fresh_factories(tmp_path, monkeypatch):
+    _fake_factories(monkeypatch)
+    seen, dicts = [], []
+    inner = _failing_importer(seen)
+
+    def importer(config_path, **kw):
+        dicts.append(kw["sink_factories"])
+        return inner(config_path, **kw)
+
+    runs = _matrix(tmp_path, importer, failure="middle", repetitions=3)
+    assert seen == [{"mongodb": "failed"}] * 3  # a reused dict would fail only once
+    assert len({id(d) for d in dicts}) == 3 and len(runs) == 3
+
+
+def test_a_failure_run_that_does_not_fail_is_an_error(tmp_path, monkeypatch):
+    _fake_factories(monkeypatch)
+    with pytest.raises(RuntimeError, match="size 1000 is too small"):
+        _matrix(tmp_path, lambda *a, **k: [], failure="middle")
+
+
+def test_other_errors_in_a_failure_run_surface(tmp_path, monkeypatch):
+    _fake_factories(monkeypatch)
+
+    def importer(config_path, **kw):
+        raise RuntimeError("PendingRollbackError stand-in")
+
+    with pytest.raises(RuntimeError, match="stand-in"):
+        _matrix(tmp_path, importer, failure="middle")
+
+
+def test_failure_needs_the_journal_and_a_known_point(tmp_path):
+    with pytest.raises(ValueError, match="failure"):
+        _matrix(tmp_path, lambda *a, **k: [], failure="middle", rollback_modes=(True, False))
+    with pytest.raises(ValueError, match="failure"):
+        _matrix(tmp_path, lambda *a, **k: [], failure="sometime")
+    with pytest.raises(ValueError, match="scenario"):
+        _matrix(tmp_path, lambda *a, **k: [], scenarios=("twice",))
+
+
+def test_run_key_tells_scenario_rollback_and_failure_apart_and_reads_old_runs():
+    old = {"size": 1, "mode": "multi", "chunk_mb": 8, "batch_lines": 2, "repetition": 0}
+    new = dict(old, scenario="initial", rollback=False, failure=None)
+    assert brun._run_key(old) == brun._run_key(new)
+    assert brun._run_key(dict(new, rollback=True)) != brun._run_key(new)
+    assert brun._run_key(dict(new, scenario="repeated")) != brun._run_key(new)
+    assert brun._run_key(dict(new, failure="end")) != brun._run_key(new)
+
+
+def test_completed_runs_of_another_scenario_are_not_skipped(tmp_path):
+    calls = []
+
+    def importer(config_path, **kw):
+        calls.append(kw["rollback"])
+        return []
+
+    done = _matrix(tmp_path, importer, rollback_modes=(True,))
+    calls.clear()
+    runs = _matrix(tmp_path, importer, rollback_modes=(True, False), completed=done)
+    assert calls == [False] and len(runs) == 2

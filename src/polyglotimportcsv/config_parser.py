@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple, Union
 
 import jsonschema
+import yaml
 
 from polyglotimportcsv.business_exception import ConfigError
 
@@ -39,11 +40,24 @@ def _load_schema(name: str) -> Dict[str, Any]:
     return json.loads(raw)
 
 
-def _read_json(path: Union[str, Path], label: str) -> Dict[str, Any]:
+#: Suffixes read as YAML; every other configuration file is read as JSON.
+YAML_SUFFIXES = (".yaml", ".yml")
+
+
+def read_config_file(path: Union[str, Path], label: str) -> Dict[str, Any]:
+    """Parse a configuration file, as YAML when its suffix says so, else as JSON.
+
+    Both formats describe the same structure and are checked by the same JSON
+    Schema afterwards."""
     p = Path(path)
     if not p.is_file():
         raise ConfigError(f"{label} file not found: {p}")
     with p.open(encoding="utf-8") as f:
+        if p.suffix.lower() in YAML_SUFFIXES:
+            try:
+                return yaml.safe_load(f)
+            except yaml.YAMLError as e:
+                raise ConfigError(f"Invalid YAML in {label} ({p}): {e}") from e
         try:
             return json.load(f)
         except json.JSONDecodeError as e:
@@ -63,14 +77,14 @@ def load_dbms_config(path: Union[str, Path]) -> Dict[str, Any]:
             f"DBMS config file not found: {p} "
             f"({_LEGACY_DBMS_CONFIG_NAME} was renamed to dbms_config.json in 1.1.0)"
         )
-    data = _read_json(path, "DBMS config")
+    data = read_config_file(path, "DBMS config")
     validate_dbms_config(data)
     return data
 
 
 def load_import_config(path: Union[str, Path]) -> Dict[str, Any]:
     """Load and validate the import (mapping) configuration."""
-    data = _read_json(path, "Import config")
+    data = read_config_file(path, "Import config")
     validate_import_config_schema(data)
     return data
 
@@ -163,10 +177,19 @@ def merge_configs(
 def resolve_dbms_config_path(
     import_path: Union[str, Path], dbms_path: Optional[Union[str, Path]] = None
 ) -> Path:
-    """``dbms_path``, or ``dbms_config.json`` next to the import configuration."""
-    if dbms_path is None:
-        return Path(import_path).with_name(DEFAULT_DBMS_CONFIG_NAME)
-    return Path(dbms_path)
+    """``dbms_path``, or the DBMS configuration next to the import configuration.
+
+    A YAML import configuration picks up a ``dbms_config`` with its own suffix
+    when one exists there; otherwise the default is ``dbms_config.json``."""
+    if dbms_path is not None:
+        return Path(dbms_path)
+    import_path = Path(import_path)
+    default = import_path.with_name(DEFAULT_DBMS_CONFIG_NAME)
+    if import_path.suffix.lower() in YAML_SUFFIXES:
+        same_format = default.with_suffix(import_path.suffix)
+        if same_format.is_file():
+            return same_format
+    return default
 
 
 def load_config(

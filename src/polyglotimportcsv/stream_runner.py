@@ -30,9 +30,11 @@ from polyglotimportcsv.casting import cast_frame
 from polyglotimportcsv.dbms_sink import DbmsSink, SinkFactory
 from polyglotimportcsv.filter_engine import apply_filters, expand_each
 from polyglotimportcsv.import_plan import ImportPlan, dbms_sources, declared_sources
+from polyglotimportcsv.journaled_sink import JournaledSink
 from polyglotimportcsv.metrics import MetricsCollector
 from polyglotimportcsv.stream_binding import EntityBinding, entity_source_names
 from polyglotimportcsv.stream_source import iter_entity_chunks
+from polyglotimportcsv.undo_journal import DbmsStarted, RunJournal
 
 
 @dataclass
@@ -298,6 +300,7 @@ def run_stream_import(
     sink_factories: Dict[str, SinkFactory],
     on_batch: Optional[Callable[[str, str, pd.DataFrame], None]] = None,
     collector: Optional[MetricsCollector] = None,
+    journal: Optional[RunJournal] = None,
 ) -> StreamCounts:
     """Write every DBMS of the plan through its sink, one DBMS at a time.
 
@@ -309,6 +312,12 @@ def run_stream_import(
     ``collector``, records one ``(dbms, "*", "write")`` metric per DBMS, with every
     row it wrote.
 
+    With ``journal``, each DBMS is announced (``DbmsStarted``) before its sink is built
+    and the sink is wrapped in a ``JournaledSink``, so the before-image of every batch
+    is journaled before the batch is written. With ``collector`` too, the cost of that
+    is recorded as one ``(dbms, "*", "journal")`` metric per DBMS (its before-image
+    rows and the time spent journaling). Without ``journal`` nothing changes.
+
     A failure of a DBMS that is not already a ``BusinessException`` (a driver error, say)
     becomes an ``ImportExecutionError`` naming that DBMS and those written before it.
 
@@ -319,7 +328,11 @@ def run_stream_import(
     for dbms in plan.dbms_names:
         start = time.perf_counter()
         try:
+            if journal is not None:
+                journal.append(DbmsStarted(dbms))
             sink = sink_factories[dbms](plan.config[dbms])
+            if journal is not None:
+                sink = JournaledSink(dbms, sink, journal)
             sink.create_schema()
             own = replace(
                 plan, dbms_names=[dbms], sources_cfg=dbms_sources(plan.config, [dbms])
@@ -340,4 +353,6 @@ def run_stream_import(
                 rows=sum(one.written[dbms].values()),
                 seconds=time.perf_counter() - start,
             )
+            if journal is not None:
+                collector.record(dbms, "*", "journal", rows=sink.rows, seconds=sink.seconds)
     return counts

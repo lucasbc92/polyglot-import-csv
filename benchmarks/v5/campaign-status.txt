@@ -1,0 +1,40 @@
+2026-12-06T03:20:50 campaign start (commit 257f9d2)
+2026-12-06T03:20:50 timings start
+2026-12-06T04:18:38 campaign start (commit 257f9d2)
+2026-12-06T04:18:38 timings start
+2026-12-06T04:18:38 timings exit=0
+2026-12-06T04:18:38 memory start
+2026-12-06T04:19:47 campaign start (commit 257f9d2)
+2026-12-06T04:19:47 timings already done, skipping
+2026-12-06T04:19:47 memory start
+2026-12-06T04:21:20 NOTE: the 04:18:38 lines came from a second instance started by hand while the first was running; it was interrupted, its timings.done marker (bogus) was removed. The first instance (pid 24080, started 03:20:49) is still running timings.
+2026-12-06T04:59:51 campaign start (commit 257f9d2)
+2026-12-06T04:59:51 timings start
+2026-12-06T04:59:52 timings exit=0
+2026-12-06T04:59:52 memory start
+2026-12-06T05:00:27 campaign start (commit 257f9d2)
+2026-12-06T05:00:27 timings already done, skipping
+2026-12-06T05:00:27 memory start
+2026-12-06T05:00:37 memory exit=2
+2026-12-06T05:00:37 ABORTED at memory
+2026-12-06T05:09:19 NOTE: course correction — the timings run hung at 04:00 (Docker unresponsive under low memory); stalled processes killed, Docker restarted; lines from 04:59/05:00 were hand-started instances (bogus timings.done removed). Script fixed: one-instance lock, real exit code, auto --resume.
+2026-12-06T05:10:41 campaign start (commit 257f9d2)
+2026-12-06T05:10:41 timings start --resume
+2026-12-06T05:31:42 NOTE: Windows froze and rebooted at 05:24 (Kernel-Power 41, probably memory); journal 20261206-051728-f63480 left pending (cassandra/mongodb/postgres) and was rolled back with --rollback at 05:31 (exit 0). .wslconfig memory=4GB now in effect (WSL 3.9 GB). Relaunching with --resume.
+2026-12-06T05:31:46 campaign start (commit 257f9d2)
+2026-12-06T05:31:46 timings start --resume
+2026-12-06T05:39:13 NOTE: matrix reduced at the author's request: sizes 1024..65536 (131072 and 262144 dropped), 2 repetitions instead of 3; failure campaigns 16384..65536. timings checkpoint trimmed to the new matrix (29 runs, all rep 0 with size<=65536, kept as measured); original saved as timings\benchmark_checkpoint.full-matrix.bak.json.
+2026-12-06T05:39:14 campaign start (commit 257f9d2)
+2026-12-06T05:39:14 timings start --resume
+2026-12-06T05:43:20 NOTE: MongoDB WiredTiger cache and Neo4j heap/page cache capped at 512M (commit 4a5c85d); timings restarted from zero so all runs share one environment. The 29-run checkpoint and its logs kept as *.pre-limits.*.
+2026-12-06T05:43:22 campaign start (commit 4a5c85d)
+2026-12-06T05:43:22 timings start 
+2026-12-06T07:30:58 timings exit=0
+2026-12-06T07:30:59 memory start 
+2026-12-06T11:15:21 memory exit=0
+2026-12-06T11:15:21 rollback-middle start 
+2026-12-06T11:53:06 rollback-middle exit=0
+2026-12-06T11:53:06 rollback-end start 
+2026-12-06T13:26:08 rollback-end exit=0
+2026-12-06T13:26:08 CAMPAIGN DONE
+2026-12-06T23:59:16 NOTE: real-failure check (Cassandra container stopped mid-import) done with 32768 rows after a 65536 attempt was killed for low host memory at 21:04; see real-failure/ and README. The pre-limits/full-matrix backups and the *.log/*.done files are kept locally, not committed.

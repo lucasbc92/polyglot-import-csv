@@ -11,6 +11,7 @@ dependencies = [
     "click",
     "pandas",
     "jsonschema",
+    "pyyaml",
     "psycopg2-binary",
     "pymongo",
     "cassandra-driver",
@@ -37,4 +38,5 @@ polyglotimportcsv = ["schemas/*.json", "gui/assets/*"]
 [tool.pytest.ini_options]
 markers = [
     "gui: precisa de PySide6 instalado (pulado quando ausente)",
+    "dbms: precisa dos SGBDs no ar (docker compose up -d) e PIC_LIVE_DBMS=1; pulado sem eles",
 ]

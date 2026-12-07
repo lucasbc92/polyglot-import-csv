@@ -2,6 +2,9 @@
 
 The runner owns one ``MetricsCollector`` per run and records the three reads of
 an import into it: ``infer`` and ``validate`` once each, ``write`` once per DBMS.
+``write`` is the DBMS's whole time, the undo journal's included; ``journal`` is the
+part of it spent on before-images (rows and seconds), recorded only when the run
+journals; ``rollback`` is the time to undo a DBMS.
 """
 
 from __future__ import annotations
@@ -16,7 +19,7 @@ from typing import Dict, List, Optional, Tuple
 
 from polyglotimportcsv.benchmark_io import write_json_and_csv
 
-PHASES = ("infer", "validate", "write")
+PHASES = ("infer", "validate", "write", "journal", "rollback")
 
 
 @dataclass
@@ -47,6 +50,9 @@ class PhaseMetric:
 class MetricsCollector:
     def __init__(self) -> None:
         self._entries: List[PhaseMetric] = []
+        #: Size of the run's undo journal, set by the runner when the run journals
+        #: (at rollback time on a failed run, before the journal is removed).
+        self.journal_bytes: Optional[int] = None
 
     def record(
         self, dbms: str, entity: str, phase: str, *, rows: int, seconds: float

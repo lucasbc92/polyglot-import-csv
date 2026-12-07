@@ -150,7 +150,7 @@ def test_a_bad_date_in_a_datetime_each_column_is_an_error(tmp_path):
     assert counts.entity_rows["postgres"]["events"] == 18
 
 
-def test_empty_key_is_an_error_for_postgres_redis_neo4j_not_mongodb(tmp_path):
+def test_empty_key_is_an_error_for_postgres_mongodb_redis_neo4j(tmp_path):
     _write_csv(tmp_path / "items.csv", ["id", "name"], [("a", "x"), ("", "y"), ("c", "z")])
     entity = {"source": "items", "columns": {"id": {"is_key": True}, "name": {}}}
     config = {"sources": {"items": "items.csv"}}
@@ -159,10 +159,18 @@ def test_empty_key_is_an_error_for_postgres_redis_neo4j_not_mongodb(tmp_path):
     report, _ = _validate(tmp_path, config)
     assert [(g.rule, g.where, g.count) for g in report.groups()] == [
         ("empty_key", "postgres · items", 1),
+        ("empty_key", "mongodb · items", 1),
         ("empty_key", "redis · items", 1),
         ("empty_key", "neo4j · items", 1),
     ]
     assert all(g.examples[0].line == 3 and g.examples[0].column == "id" for g in report.groups())
+
+
+def test_mongodb_empty_key_is_a_data_problem(tmp_path):
+    _write_csv(tmp_path / "ev.csv", ["id", "name"], [("a", "x"), ("", "y")])
+    config = _events_config({"id": {"is_key": True}, "name": {}}, dbms="mongodb")
+    report, _ = _validate(tmp_path, config)
+    assert [g.rule for g in report.groups()] == ["empty_key"]
 
 
 def test_empty_cassandra_partition_or_cluster_is_an_error(tmp_path):

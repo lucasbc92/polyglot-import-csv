@@ -118,7 +118,7 @@
       "product_catalog": {
         "source": "stock",
         "columns": {
-          "product_id": {},
+          "product_id": { "is_key": true },
           "product_name": {},
           "product_variant": {},
           "product_brand": {},

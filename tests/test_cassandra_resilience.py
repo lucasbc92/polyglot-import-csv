@@ -136,3 +136,27 @@ def test_request_timeout_reads_the_connection_block():
 def test_request_timeout_rejects_a_nonsense_value():
     with pytest.raises(ImportExecutionError, match="request_timeout"):
         ci._request_timeout({"request_timeout": 0})
+
+
+def test_session_pins_protocol_v4(monkeypatch):
+    """Protocol v5 framing breaks the pure-Python driver under concurrent reads.
+
+    cassandra-driver 3.30.0 drops the bytes of a segment header that arrives split
+    across two socket reads (``Connection._process_segment_buffer`` keeps the buffer
+    from its end, not its start), so the next header fails its CRC and the
+    connection dies. Concurrent SELECTs returning rows (the rollback snapshot) hit
+    it; protocol v4 has no segment framing.
+    """
+    cluster_mod = pytest.importorskip("cassandra.cluster")
+    built = {}
+
+    class FakeCluster:
+        def __init__(self, hosts, **kwargs):
+            built.update(kwargs)
+
+        def connect(self):
+            return type("S", (), {})()
+
+    monkeypatch.setattr(cluster_mod, "Cluster", FakeCluster)
+    ci._default_cassandra_session({})
+    assert built.get("protocol_version") == 4

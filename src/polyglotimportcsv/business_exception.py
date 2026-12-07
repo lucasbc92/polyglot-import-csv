@@ -31,3 +31,7 @@ class DbmsUnavailableError(BusinessException):
     Raised by the check that precedes every real import, after the headers
     are checked and before any data row is read or anything is written.
     """
+
+
+class PendingRollbackError(BusinessException):
+    """An interrupted import left a rollback journal that must be rolled back first."""

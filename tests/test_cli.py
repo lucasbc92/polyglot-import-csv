@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
+from polyglotimportcsv.business_exception import ImportExecutionError
 from polyglotimportcsv.cli import main
 
 
@@ -389,3 +390,88 @@ def test_cli_check_dbms_end_to_end_shows_the_start_command(monkeypatch):
     ])
     assert result.exit_code == 1
     assert "sudo systemctl start redis-server" in result.output
+
+
+# --- rollback ---------------------------------------------------------------------
+
+
+def _cfg(tmp_path):
+    cfg = tmp_path / "cfg.json"
+    cfg.write_text("{}", encoding="utf-8")
+    return cfg
+
+
+def test_cli_rollback_calls_run_rollback(tmp_path, monkeypatch):
+    captured = {}
+
+    def fake_run_rollback(config_path, **kwargs):
+        captured["config_path"] = config_path
+        captured.update(kwargs)
+        return []
+
+    monkeypatch.setattr("polyglotimportcsv.cli.run_rollback", fake_run_rollback)
+    monkeypatch.setattr("polyglotimportcsv.cli.run_import", _no_import)
+    cfg = _cfg(tmp_path)
+    result = CliRunner().invoke(main, ["--config", str(cfg), "--rollback"])
+    assert result.exit_code == 0, result.output
+    assert captured == {"config_path": cfg, "dbms_config_path": None}
+
+
+@pytest.mark.parametrize("flags", [
+    ["--dry-run"], ["--no-rollback"], ["--benchmark"], ["--check-dbms"],
+    # ignored by --rollback, which undoes every interrupted import as it was recorded
+    ["--only", "postgres"], ["--source", "ev=ev.csv"], ["--chunk-size", "32"],
+    ["--batch-size", "1024"], ["--show-data"], ["--no-data"], ["--sample", "5"],
+])
+def test_cli_rollback_rejects_the_options_it_does_not_use(tmp_path, monkeypatch, flags):
+    monkeypatch.setattr("polyglotimportcsv.cli.run_rollback", _no_import)
+    result = CliRunner().invoke(main, ["--config", str(_cfg(tmp_path)), "--rollback", *flags])
+    assert result.exit_code == 2
+    assert "--rollback cannot be combined" in result.output
+    assert flags[0] in result.output or "--show-data/--no-data" in result.output
+
+
+def test_cli_no_rollback_passes_rollback_false(tmp_path, monkeypatch):
+    captured = []
+    monkeypatch.setattr(
+        "polyglotimportcsv.cli.run_import", lambda config_path, **kw: captured.append(kw) or []
+    )
+    cfg = _cfg(tmp_path)
+    assert CliRunner().invoke(main, ["--config", str(cfg), "--no-rollback"]).exit_code == 0
+    assert CliRunner().invoke(main, ["--config", str(cfg)]).exit_code == 0
+    assert [kw["rollback"] for kw in captured] == [False, True]
+
+
+def test_cli_ctrl_c_exits_130_and_names_the_rollback_command(tmp_path, monkeypatch):
+    def interrupted(config_path, **kw):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("polyglotimportcsv.cli.run_import", interrupted)
+    cfg = _cfg(tmp_path)
+    result = CliRunner().invoke(main, ["--config", str(cfg)])
+    assert result.exit_code == 130
+    assert "Interrupted" in result.output
+    flat = " ".join(result.output.split())
+    assert "polyglotimportcsv --config" in flat and "--rollback" in flat
+
+
+def test_cli_rollback_exits_1_when_a_dbms_stays_pending(tmp_path, monkeypatch):
+    def pending(config_path, **kw):
+        raise ImportExecutionError("Still pending: mongodb (ConnectionError: refused).")
+
+    monkeypatch.setattr("polyglotimportcsv.cli.run_rollback", pending)
+    result = CliRunner().invoke(main, ["--config", str(_cfg(tmp_path)), "--rollback"])
+    assert result.exit_code == 1
+    assert "Still pending: mongodb" in result.output
+
+
+def test_cli_option_help_of_the_rollback_options():
+    options = {p.name: p for p in main.params}
+    assert options["rollback_only"].opts == ["--rollback"]
+    assert options["no_rollback"].opts == ["--no-rollback"]
+    assert options["rollback_only"].help == (
+        "Undo the interrupted import recorded in the rollback journal, then exit."
+    )
+    assert options["no_rollback"].help == (
+        "Write without the rollback journal: a failed write leaves partial data."
+    )

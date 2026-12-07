@@ -94,6 +94,8 @@ Options:
 - `--sample N` — show the first N rows of each entity (default 50). `--show-data` shows every row; `--no-data` none. `--sample` cannot be combined with either.
 - `--benchmark` — write per-phase metrics (`infer`, `validate` and one `write` per DBMS) to `benchmarks/benchmark_<timestamp>.json` and append `benchmarks/benchmark_history.csv` (implies `--no-data`).
 - `--check-dbms` — only check that the target DBMS answer and exit (see "Checking the DBMS").
+- `--rollback` — undo the interrupted import recorded in the rollback journal, then exit (see "Rollback after a failed write"). It only takes `--config`, `--dbms-config` and `--log-level`: combined with any other option (`--dry-run`, `--no-rollback`, `--benchmark`, `--check-dbms`, `--only`, `--source`, `--chunk-size`, `--batch-size`, `--show-data`/`--no-data`, `--sample`) it is a usage error.
+- `--no-rollback` — write without the rollback journal: a failed write leaves partial data.
 
 ### Validation before writing
 
@@ -107,7 +109,7 @@ If any stage fails, nothing is written in any DBMS and the command exits with co
 
 An import runs in this order:
 
-1. Stages 1 and 2, then the headers of every source. The header check finds a mapped column, a filter column, or a Cassandra partition or clustering column that does not exist; a PostgreSQL or Neo4j relationship that names an unknown entity, key or property; a PostgreSQL foreign key whose `references_key` is not the key of its `to` entity, since a foreign key must reference a primary key; and nested columns in a DBMS that takes only flat ones. An `--only` that names no DBMS the configuration declares is an error too.
+1. Stages 1 and 2, then the headers of every source. The header check finds a mapped column, a filter column, or a Cassandra partition or clustering column that does not exist; a PostgreSQL or Neo4j relationship that names an unknown entity, key or property; a PostgreSQL foreign key whose `references_key` is not the key of its `to` entity, since a foreign key must reference a primary key; a PostgreSQL or MongoDB entity with no `is_key` column (MongoDB's must sit at the top level of the document, since the key identifies the document); and nested columns in a DBMS that takes only flat ones. An `--only` that names no DBMS the configuration declares is an error too.
 2. The DBMS check (see "Checking the DBMS"), which `--dry-run` skips.
 3. The **inference read**: every source the selected DBMS use is read in chunks, and the type of each column is inferred over the whole file, not over a sample. It connects to no DBMS and keeps only per-column aggregates in memory.
 4. The **validation read**: every source is read again, with those types, and each chunk goes through the same code the write uses (filters, type conversion, `each`, row shaping per DBMS), with the writes replaced by checks. Each kind of problem is reported with a count and up to 5 examples, with file, line, column and value.
@@ -118,7 +120,7 @@ The validation read reports these problems:
 - a value that does not convert to the type inferred for its column, such as a malformed date in a column of dates;
 - a value that the declared `db_type` (PostgreSQL) or the CQL type (Cassandra) would refuse, such as text in a `BIGINT`, an integer out of range, an invalid `TIMESTAMP` or `DATE`, or a non-boolean in a `BOOLEAN`;
 - an integer beyond 64 bits in a column written to MongoDB or Neo4j, which refuse it;
-- an empty key: an empty `is_key` column (PostgreSQL, Redis, Neo4j) or an empty Cassandra partition or clustering column;
+- an empty key: an empty `is_key` column (PostgreSQL, MongoDB, Redis, Neo4j) or an empty Cassandra partition or clustering column;
 - a dangling reference: in PostgreSQL, a `foreign_key` value with no equal `references_key` among the rows written to the `to` entity; in Neo4j, a relationship endpoint with no node in its entity.
 
 A combined CSV adds two errors: an empty origin value, and a source named in the mapping that never appears in the origin column (the message lists the origin values found).
@@ -127,7 +129,7 @@ These are not errors:
 
 - an empty `foreign_key` or relationship endpoint, which means no relationship;
 - an integral number such as `3.0` or `1e3` in an integer column, which is converted exactly to the integer;
-- repeated keys, which the sinks deduplicate or upsert;
+- repeated keys: the last row wins in every DBMS;
 - rows excluded by filters;
 - origin values of a combined CSV that no entity uses, which are only noted, with their row counts.
 
@@ -161,6 +163,19 @@ connection files with the same connections and different `start` blocks:
 `dbms_config.json` (Docker Compose, the default), `dbms_config_windows.json` and
 `dbms_config_linux.json`. Service names vary between installations; adjust them
 to yours. In the GUI, the "Verificar SGBDs" button runs the same check.
+
+### Rollback after a failed write
+
+A real import records, before each batch, what that batch is about to overwrite in a rollback journal (write-ahead, flushed to disk), and also the tables, collections, keyspaces, indexes and constraints it creates. The journal holds no user name or password.
+
+- If the write fails, or you press Ctrl+C, the import undoes what it wrote, DBMS by DBMS, newest first, and ends with an error that says `Rolled back: ...`. A DBMS that cannot be restored (for instance, because it went down) is listed as `Still pending`, and its journal stays.
+- When the run finishes, its journal is deleted. A dry-run writes none.
+- While a journal is pending, no new import starts: it stops with the run, its start time, the DBMS it wrote to and the command to run, `polyglotimportcsv --config <config> --rollback`. `--rollback` connects with `--dbms-config` or, when omitted, with the connection file the interrupted run recorded (the default one next to `--config` if that file is gone), and refuses to touch anything if the server differs from the one the run wrote to. It exits with status 1 while a DBMS is still pending.
+- A running import holds a lock on its journal, so it never counts as pending: while one runs, another import stops with `Another import is running` (its run and start time), and `--rollback` refuses to touch anything. A process that is killed loses the lock, and its journal is then pending.
+- Ctrl+C during the rollback itself leaves the journal pending; run `--rollback` again. A Ctrl+C anywhere else exits with status 130 and prints that command.
+- `--no-rollback` writes no journal and warns; a failure then leaves partial data.
+
+The journals live in `%LOCALAPPDATA%\polyglotimportcsv\journal` on Windows and in `$XDG_STATE_HOME/polyglotimportcsv/journal` (default `~/.local/state/polyglotimportcsv/journal`) elsewhere. Set `POLYGLOTIMPORTCSV_JOURNAL_DIR` to use another folder. The graphical interface runs the same command; its stop button ends the process and leaves the journal pending, so the next import shows the `--rollback` command.
 
 ### Architecture
 
@@ -239,6 +254,39 @@ axis flags plus `--resume` to measure only the missing cells:
     python scripts/run_benchmarks.py --sizes 1000,10000,100000 \
       --modes multi,combined --repetitions 3 --resume
 
+Three more flags measure the rollback journal (see "Rollback after a failed write"):
+
+- `--scenarios initial,repeated` (default `initial`): `initial` loads into emptied
+  DBMS; `repeated` loads the data once with no journal, then measures a second load of
+  the same keys with other values (`--seed + 1` draws them), the load of data the DBMS
+  already holds.
+- `--rollback on|off|on,off` (default `on`): the journal on, off (the `--no-rollback`
+  baseline), or both as an axis of the matrix.
+- `--failure none|middle|end` (default `none`): every measured import fails on purpose,
+  so the run measures the rollback. `middle` fails the DBMS in the middle of the import
+  order (`postgres, mongodb, cassandra, redis, neo4j`) in its second write batch; `end`
+  fails the last one when it closes. It needs `--rollback on`. The run keeps its
+  metrics, with one `rollback` phase per DBMS undone.
+
+A failure run needs the failing DBMS to get a second write batch, so the failure
+campaigns use `--sizes 16384,32768,65536,131072,262144` (the later `--sizes` replaces the
+protocol's); a size too small for it stops the matrix with an error. The three go into the metadata, and `--resume` only continues a matrix with the same
+values. The `journal` phase (the time the journal costs a DBMS) and the `rollback`
+phase come out beside `write`. The measurement campaign (`benchmarks/v5`) is:
+
+    PROTOCOL="--sizes 1024,16384,32768,65536,131072,262144 --modes multi,combined \
+      --repetitions 3 --chunk-sizes auto --batch-sizes 2048 --seed 42"
+    python scripts/run_benchmarks.py $PROTOCOL --scenarios initial,repeated \
+      --rollback on,off --no-trace-memory --out benchmarks/v5/timings
+    python scripts/run_benchmarks.py $PROTOCOL --scenarios initial,repeated \
+      --rollback on,off \
+      --auto-chunks-from benchmarks/v5/timings/benchmark_run_<timestamp>.json \
+      --out benchmarks/v5/memory
+    python scripts/run_benchmarks.py $PROTOCOL --sizes 16384,32768,65536,131072,262144 \
+      --scenarios repeated --rollback on --failure middle --out benchmarks/v5/rollback-middle
+    python scripts/run_benchmarks.py $PROTOCOL --sizes 16384,32768,65536,131072,262144 \
+      --scenarios repeated --rollback on --failure end --out benchmarks/v5/rollback-end
+
 A repetition is a full sweep of the matrix, not a burst of runs of the same cell.
 The databases stay up for the whole matrix, so the first measurements pay the
 warm-up (JVM JIT on Cassandra/Neo4j, DB buffers, OS page cache); sweeping spreads
@@ -273,12 +321,14 @@ It runs the same cell with and without tracing, interleaving the two arms pass b
 pass so both share the warm-up, and prints the overhead per chunk size.
 
 Results land in `benchmarks/`: a `benchmark_run_<timestamp>.json` plus an
-append-only `benchmark_results.csv` (`timestamp,size,mode,chunk_mb,batch_lines,dbms,
-entity,phase,rows,median_seconds,rows_per_second,peak_memory_mb,free_memory_mb`) for the
+append-only `benchmark_results.csv` (`timestamp,size,mode,chunk_mb,batch_lines,scenario,rollback,failure,dbms,
+entity,phase,rows,median_seconds,rows_per_second,peak_memory_mb,journal_bytes,free_memory_mb`) for the
 report graphs. The JSON metadata also records the measured commit (`git_commit`,
 suffixed `-dirty` when `src/` has uncommitted changes).
-The `phase` column holds `infer` and `validate`, once per import, and `write`, once
-per DBMS.
+The `phase` column holds `infer` and `validate`, once per import, and `write`, `journal`
+and `rollback`, once per DBMS (the last two only when the journal is on, and `rollback`
+only after a failure). `journal_bytes` is the size of the undo journal of the import
+(median over the repetitions; at rollback time on a failed run; `0` without the journal).
 
 ### Use of AI tools
 
@@ -382,6 +432,8 @@ Opções úteis:
 - `--sample N` — mostra as primeiras N linhas de cada entidade (padrão 50). `--show-data` mostra todas as linhas; `--no-data`, nenhuma. `--sample` não se combina com nenhuma das duas.
 - `--benchmark` — grava métricas por fase (`infer`, `validate` e um `write` por SGBD) em `benchmarks/benchmark_<timestamp>.json` e acrescenta `benchmarks/benchmark_history.csv` (implica `--no-data`).
 - `--check-dbms` — só verifica se os SGBDs de destino respondem e sai (veja "Verificação dos SGBDs").
+- `--rollback` — desfaz a importação interrompida registrada no diário de reversão e sai (veja "Reversão após uma gravação com falha"). Só aceita `--config`, `--dbms-config` e `--log-level`: combinado com qualquer outra opção (`--dry-run`, `--no-rollback`, `--benchmark`, `--check-dbms`, `--only`, `--source`, `--chunk-size`, `--batch-size`, `--show-data`/`--no-data`, `--sample`), é erro de uso.
+- `--no-rollback` — grava sem o diário de reversão: uma gravação que falha deixa dados parciais.
 
 ### Validação prévia
 
@@ -395,7 +447,7 @@ Se qualquer etapa falhar, nada é gravado em nenhum SGBD e o comando termina com
 
 Uma importação segue esta ordem:
 
-1. As etapas 1 e 2, e então os cabeçalhos de cada fonte. A conferência dos cabeçalhos encontra coluna mapeada, coluna de filtro ou coluna de partição ou agrupamento do Cassandra que não existe; relacionamento do PostgreSQL ou do Neo4j que cita entidade, chave ou propriedade desconhecida; chave estrangeira do PostgreSQL cuja `references_key` não é a chave da sua entidade `to`, pois uma chave estrangeira deve referenciar uma chave primária; e colunas aninhadas em um SGBD que aceita só colunas planas. Um `--only` que não cita nenhum SGBD declarado na configuração também é um erro.
+1. As etapas 1 e 2, e então os cabeçalhos de cada fonte. A conferência dos cabeçalhos encontra coluna mapeada, coluna de filtro ou coluna de partição ou agrupamento do Cassandra que não existe; relacionamento do PostgreSQL ou do Neo4j que cita entidade, chave ou propriedade desconhecida; chave estrangeira do PostgreSQL cuja `references_key` não é a chave da sua entidade `to`, pois uma chave estrangeira deve referenciar uma chave primária; entidade do PostgreSQL ou do MongoDB sem coluna `is_key` (a do MongoDB deve ficar no primeiro nível do documento, pois a chave identifica o documento); e colunas aninhadas em um SGBD que aceita só colunas planas. Um `--only` que não cita nenhum SGBD declarado na configuração também é um erro.
 2. A verificação dos SGBDs (veja "Verificação dos SGBDs"), que o `--dry-run` pula.
 3. A **leitura de inferência**: cada fonte usada pelos SGBDs selecionados é lida em blocos, e o tipo de cada coluna é inferido sobre o arquivo inteiro, não sobre uma amostra. Ela não conecta a nenhum SGBD e guarda na memória só agregados por coluna.
 4. A **leitura de validação**: cada fonte é lida de novo, com esses tipos, e cada bloco passa pelo mesmo código que a gravação usa (filtros, conversão de tipos, `each`, montagem das linhas de cada SGBD), com a escrita trocada por conferências. Cada tipo de problema é reportado com a contagem e até 5 exemplos, com arquivo, linha, coluna e valor.
@@ -406,7 +458,7 @@ A leitura de validação reporta estes problemas:
 - valor que não converte para o tipo inferido da coluna, como uma data malformada em uma coluna de datas;
 - valor que o `db_type` declarado (PostgreSQL) ou o tipo CQL (Cassandra) recusaria, como texto em `BIGINT`, inteiro fora da faixa, `TIMESTAMP` ou `DATE` inválido ou valor não booleano em `BOOLEAN`;
 - inteiro além de 64 bits em coluna gravada no MongoDB ou no Neo4j, que os recusam;
-- chave vazia: coluna `is_key` vazia (PostgreSQL, Redis, Neo4j) ou coluna de partição ou agrupamento do Cassandra vazia;
+- chave vazia: coluna `is_key` vazia (PostgreSQL, MongoDB, Redis, Neo4j) ou coluna de partição ou agrupamento do Cassandra vazia;
 - referência pendente: no PostgreSQL, valor de `foreign_key` sem valor igual de `references_key` entre as linhas gravadas na entidade `to`; no Neo4j, extremidade de relacionamento sem nó na sua entidade.
 
 Um CSV combinado soma dois erros: valor de origem vazio e fonte citada no mapeamento que nunca aparece na coluna de origem (a mensagem lista os valores de origem encontrados).
@@ -415,7 +467,7 @@ Não são erros:
 
 - `foreign_key` ou extremidade de relacionamento vazia, que significa ausência de relacionamento;
 - número inteiro escrito como `3.0` ou `1e3` em uma coluna de inteiros, que é convertido exatamente para o inteiro;
-- chaves repetidas, que os *sinks* deduplicam ou gravam como *upsert*;
+- chaves repetidas: a última linha vence em todos os SGBDs;
 - linhas excluídas por filtros;
 - valores de origem do CSV combinado que nenhuma entidade usa, que só aparecem em uma nota, com a contagem de linhas.
 
@@ -450,6 +502,19 @@ de serviço costumam exigir um terminal de administrador ou `sudo`). A pasta
 `dbms_config_windows.json` e `dbms_config_linux.json`. Os nomes de serviço
 variam de uma instalação para outra; ajuste-os à sua. Na interface gráfica, o
 botão "Verificar SGBDs" faz a mesma verificação.
+
+### Reversão após uma gravação com falha
+
+Uma importação real registra, antes de cada lote, o que ele vai sobrescrever, em um diário de reversão (escrito antes da ação e forçado ao disco), e também as tabelas, coleções, *keyspaces*, índices e restrições que ela cria. O diário não guarda usuário nem senha.
+
+- Se a gravação falha, ou você pressiona Ctrl+C, a importação desfaz o que gravou, SGBD por SGBD, do mais recente ao mais antigo, e termina com um erro que diz `Rolled back: ...`. Um SGBD que não pôde ser restaurado (por exemplo, porque caiu) aparece como `Still pending`, e o seu diário fica.
+- Quando a execução termina, o diário dela é apagado. O `--dry-run` não grava nenhum.
+- Enquanto houver um diário pendente, nenhuma nova importação começa: ela para informando a execução, a hora de início, os SGBDs em que gravou e o comando a rodar, `polyglotimportcsv --config <config> --rollback`. O `--rollback` conecta com o `--dbms-config` ou, se omitido, com o arquivo de conexão que a execução interrompida registrou (o padrão ao lado do `--config`, se esse arquivo não existir mais), e se recusa a mexer em qualquer coisa se o servidor for diferente daquele em que a execução gravou. Sai com status 1 enquanto algum SGBD continuar pendente.
+- Uma importação em andamento trava o seu diário, que por isso nunca conta como pendente: enquanto ela roda, outra importação para com `Another import is running` (a execução e a hora de início), e o `--rollback` se recusa a mexer em qualquer coisa. Um processo encerrado à força perde a trava, e o seu diário passa a ser pendente.
+- Ctrl+C durante a própria reversão deixa o diário pendente; rode `--rollback` de novo. Um Ctrl+C em qualquer outro ponto sai com status 130 e mostra esse comando.
+- `--no-rollback` não grava diário e avisa; uma falha deixa então dados parciais.
+
+Os diários ficam em `%LOCALAPPDATA%\polyglotimportcsv\journal` no Windows e em `$XDG_STATE_HOME/polyglotimportcsv/journal` (padrão `~/.local/state/polyglotimportcsv/journal`) nos demais sistemas. Defina `POLYGLOTIMPORTCSV_JOURNAL_DIR` para usar outra pasta. A interface gráfica roda o mesmo comando; o botão de parar encerra o processo e deixa o diário pendente, de modo que a próxima importação mostra o comando `--rollback`.
 
 ### Arquitetura
 
@@ -527,6 +592,40 @@ mesmos flags de eixo mais `--resume` para medir só as células que faltam:
     python scripts/run_benchmarks.py --sizes 1000,10000,100000 \
       --modes multi,combined --repetitions 3 --resume
 
+Três opções a mais medem o diário de reversão (veja "Reversão após uma gravação com falha"):
+
+- `--scenarios initial,repeated` (padrão `initial`): `initial` carrega em SGBDs
+  esvaziados; `repeated` carrega os dados uma vez sem diário e depois mede uma segunda
+  carga das mesmas chaves com outros valores (o `--seed + 1` sorteia os valores), a
+  carga de dados que o SGBD já tem.
+- `--rollback on|off|on,off` (padrão `on`): o diário ligado, desligado (a linha de base
+  `--no-rollback`) ou os dois como um eixo da matriz.
+- `--failure none|middle|end` (padrão `none`): toda importação medida falha de
+  propósito, e a execução passa a medir a reversão. `middle` derruba o SGBD do meio da
+  ordem de importação (`postgres, mongodb, cassandra, redis, neo4j`) no segundo lote de
+  escrita; `end` derruba o último ao fechar. Exige `--rollback on`. A execução guarda as
+  métricas, com uma fase `rollback` por SGBD desfeito.
+
+Uma execução com falha precisa que o SGBD derrubado receba um segundo lote de escrita;
+por isso as campanhas de falha usam `--sizes 16384,32768,65536,131072,262144` (o
+`--sizes` posterior substitui o do protocolo), e um tamanho pequeno demais para isso
+interrompe a matriz com um erro. As três vão para os metadados, e o `--resume` só retoma uma matriz com os mesmos
+valores. A fase `journal` (o tempo que o diário custa a um SGBD) e a fase `rollback`
+saem ao lado de `write`. A campanha de medição (`benchmarks/v5`) é:
+
+    PROTOCOL="--sizes 1024,16384,32768,65536,131072,262144 --modes multi,combined \
+      --repetitions 3 --chunk-sizes auto --batch-sizes 2048 --seed 42"
+    python scripts/run_benchmarks.py $PROTOCOL --scenarios initial,repeated \
+      --rollback on,off --no-trace-memory --out benchmarks/v5/timings
+    python scripts/run_benchmarks.py $PROTOCOL --scenarios initial,repeated \
+      --rollback on,off \
+      --auto-chunks-from benchmarks/v5/timings/benchmark_run_<timestamp>.json \
+      --out benchmarks/v5/memory
+    python scripts/run_benchmarks.py $PROTOCOL --sizes 16384,32768,65536,131072,262144 \
+      --scenarios repeated --rollback on --failure middle --out benchmarks/v5/rollback-middle
+    python scripts/run_benchmarks.py $PROTOCOL --sizes 16384,32768,65536,131072,262144 \
+      --scenarios repeated --rollback on --failure end --out benchmarks/v5/rollback-end
+
 Uma repetição é uma varredura completa da matriz, não uma rajada de execuções da
 mesma célula. Os bancos ficam de pé durante toda a matriz, então as primeiras
 medições pagam o aquecimento (JIT da JVM em Cassandra/Neo4j, buffers dos bancos,
@@ -563,12 +662,14 @@ cada passada (para que ambos dividam o aquecimento), e imprime o custo por taman
 de bloco.
 
 Os resultados vão para `benchmarks/`: um `benchmark_run_<timestamp>.json` e um
-`benchmark_results.csv` append-only (`timestamp,size,mode,chunk_mb,batch_lines,dbms,
-entity,phase,rows,median_seconds,rows_per_second,peak_memory_mb,free_memory_mb`) para os
+`benchmark_results.csv` append-only (`timestamp,size,mode,chunk_mb,batch_lines,scenario,rollback,failure,dbms,
+entity,phase,rows,median_seconds,rows_per_second,peak_memory_mb,journal_bytes,free_memory_mb`) para os
 gráficos do relatório. Os metadados do JSON também registram o commit medido
 (`git_commit`, com o sufixo `-dirty` quando `src/` tem mudanças não commitadas).
-A coluna `phase` traz `infer` e `validate`, uma vez por importação, e `write`, uma
-vez por SGBD.
+A coluna `phase` traz `infer` e `validate`, uma vez por importação, e `write`, `journal`
+e `rollback`, uma vez por SGBD (as duas últimas só com o diário ligado, e `rollback`
+só depois de uma falha). `journal_bytes` é o tamanho do diário da importação (mediana
+das repetições; no momento da reversão numa execução que falhou; `0` sem o diário).
 
 ### Uso de ferramentas de IA
 

@@ -1,0 +1,19 @@
+23:50:30 clean all targets
+23:50:52 clean exit=0
+23:50:52 seed: import 16384 rows
+23:52:14 seed exit=0
+23:52:37 before: {'postgres': 'ecd39cbcbd9bd402', 'mongodb': '423b1b46b2287511', 'cassandra': '005c27b1b1509c59', 'redis': 'c8f8045caac980b5', 'neo4j': 'bb2539a11d935be0'}
+23:52:37 import 32768 rows (journal on), stop cassandra mid-write
+23:53:44 cassandra batches journaled: 3; done so far: ['mongodb', 'postgres']
+23:53:51 docker compose stop cassandra
+23:54:38 import exit=1 (stopped=True)
+23:54:38 pending journals: 1
+23:54:38 rolled back: ['mongodb', 'postgres']
+23:54:43 others restored while cassandra down: {'postgres': True, 'mongodb': True, 'redis': True, 'neo4j': True}
+23:55:02 new import while pending: exit=1; tail: ['      docker compose -f "D:\\UFSC\\TCC1\\polyglot-import-csv\\docker-compose.yml" up -d --wait cassandra', 'ERROR    DBMS not ready: cassandra (down). Fix or start them as shown above,   ', '         then run again.']
+23:55:17 docker compose start cassandra; up after 14s
+23:55:43 --rollback exit=1; tail: ["         OperationTimedOut('errors=Timed out creating connection (5 seconds),  ", "         last_host=None')})).                                                  ", '         Fix the cause and run: polyglotimportcsv --config                     ', '         data/ecommerce/import_config.json --rollback']
+23:55:47 --check-dbms exit=0
+23:55:56 all five equal to before: {'postgres': True, 'mongodb': True, 'cassandra': False, 'redis': True, 'neo4j': True}
+23:55:56 pending journals: 1
+23:55:58 new import after rollback: exit=1

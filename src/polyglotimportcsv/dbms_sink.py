@@ -6,6 +6,31 @@ adapter (``PostgresSink``, ``MongoSink``, ``CassandraSink``, ``RedisSink``,
 ``Neo4jSink``). The orchestrator never speaks SQL/Cypher and never
 deduplicates rows: both are the sink's responsibility. Row-shaping for the
 target DBMS happens inside ``write_batch``.
+
+Rollback contract
+-----------------
+To let a failed write be undone, each adapter also provides (``Structure`` and
+``BeforeImage`` live in ``undo_journal``)::
+
+    missing_partition(partition_name, binding) -> List[Structure]
+        what ``ensure_partition`` is about to create
+    snapshot(partition_name, binding, batch) -> BeforeImage
+        the state of the batch's keys before ``write_batch`` touches them
+    undo_image(image) -> int
+        delete the keys in ``image.absent``, rewrite the records in
+        ``image.present``; return how many; repeating the call changes nothing
+    drop_structure(structure) -> None
+        always ``IF EXISTS``
+
+and, optionally (looked up with ``getattr``; the default is "none"):
+``missing_schema()``, ``dropped_by_schema()``, ``missing_on_close()``,
+``restore_structure(structure)`` and
+``snapshot_relationships(rname, rspec, from_binding, to_binding, batch)``.
+
+``snapshot`` shapes the batch as ``write_batch`` does (same keys, empty ones
+dropped, repeated ones kept once) and reads only those keys. ``undo_image`` and
+``drop_structure`` work on an adapter built from the ``dbms_cfg`` alone, with no
+``ensure_partition`` before.
 """
 
 from __future__ import annotations

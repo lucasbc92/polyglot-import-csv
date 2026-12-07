@@ -11,15 +11,23 @@ from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional
 
 from polyglotimportcsv import benchmark_data
+from polyglotimportcsv.benchmark_faults import INJECTED_FAILURE, failing_sink_factories
 from polyglotimportcsv.auto_size import AutoChunk, auto_chunk_mb
+from polyglotimportcsv.business_exception import ImportExecutionError
 from polyglotimportcsv.import_plan import DEFAULT_BATCH_LINES, MAX_BATCH_LINES, MIN_BATCH_LINES
 from polyglotimportcsv.metrics import MetricsCollector
+from polyglotimportcsv.sinks import default_sink_factories
 from polyglotimportcsv.stream_source import DEFAULT_CHUNK_MB, MAX_CHUNK_MB, MIN_CHUNK_MB
 from polyglotimportcsv.system_memory import available_mb
+from polyglotimportcsv.validation import DBMS_NAMES
 
 _ALL_DBMS = ("postgres", "mongodb", "cassandra", "redis", "neo4j")
 
 _BYTES_PER_MB = 1024 * 1024
+
+SCENARIOS = ("initial", "repeated")
+# The injected failures; where each one hits is in ``_failure_plan``.
+FAILURES = ("middle", "end")
 
 # mode -> (import config filename, combined source name or None)
 _MODE_CONFIG = {
@@ -64,19 +72,42 @@ def _cache_matches(dpath: Path, size: int, seed: int, mode: str) -> bool:
     )
 
 
-def _ensure_dataset(data_dir: Path, size: int, seed: int, mode: str, generate) -> Path:
+def _ensure_dataset(
+    data_dir: Path, size: int, seed: int, mode: str, generate, value_seed: Optional[int] = None
+) -> Path:
     """Generate the dataset for ``size`` under ``data_dir/<size>/`` unless a cached
-    one already matches ``(size, seed)``."""
-    dpath = data_dir / str(size)
+    one already matches ``(size, seed)``.
+
+    The dataset with another ``value_seed`` (same keys, other values) lives in
+    ``<size>-v<value_seed>/``: it has the row counts of the base one, so the cache
+    check could not tell the two apart inside one directory.
+    """
+    dpath = data_dir / (str(size) if value_seed is None else f"{size}-v{value_seed}")
     gen_mode = "combined" if mode == "combined" else "multi"
     if not _cache_matches(dpath, size, seed, gen_mode):
-        generate(dpath, rows=size, seed=seed, mode=gen_mode)
+        extra = {} if value_seed is None else {"value_seed": value_seed}
+        generate(dpath, rows=size, seed=seed, mode=gen_mode, **extra)
     return dpath
 
 
 def _run_key(run: Dict[str, object]) -> tuple:
-    """Identity of a labeled run: which matrix cell, and which repetition of it."""
-    return (run["size"], run["mode"], run["chunk_mb"], run["batch_lines"], run["repetition"])
+    """Identity of a labeled run: which matrix cell, and which repetition of it.
+
+    A run measured before the undo journal has no scenario, rollback or failure
+    label: it reads as an initial load, without journal, with no injected failure.
+    """
+    return (run["size"], run["mode"], run["chunk_mb"], run["batch_lines"], run["repetition"],
+            run.get("scenario", "initial"), run.get("rollback", False), run.get("failure"))
+
+
+def _failure_plan(failure: str, selected: List[str]) -> tuple:
+    """``(dbms, point)`` an injected failure hits: ``middle`` is the DBMS at index
+    ``len // 2`` of the import order, failing in a write; ``end`` is the last one,
+    failing in ``close()``."""
+    order = [b for b in DBMS_NAMES if b in selected]
+    if failure == "middle":
+        return order[len(order) // 2], "write"
+    return order[-1], "close"
 
 
 def _overrides(mode: str, dpath: Path) -> Dict[str, str]:
@@ -106,6 +137,9 @@ def run_matrix(
     completed: Optional[List[Dict[str, object]]] = None,
     auto_chunks: Optional[Dict[str, Dict[str, object]]] = None,
     auto_chunk: Callable[..., AutoChunk] = auto_chunk_mb,
+    scenarios: Iterable[str] = ("initial",),
+    rollback_modes: Iterable[bool] = (True,),
+    failure: Optional[str] = None,
 ) -> List[Dict[str, object]]:
     """Run repetitions x sizes x modes x chunk sizes x batch sizes, cleaning before each import.
 
@@ -129,6 +163,21 @@ def run_matrix(
     not a burst of back-to-back runs of the same cell: warm-up then affects every
     cell's first pass equally instead of concentrating on whichever cell happens to
     run first. Returns labeled runs.
+
+    ``scenarios`` and ``rollback_modes`` are two more axes of the sweep. ``initial``
+    is a load into emptied DBMS. ``repeated`` loads the base dataset first, with no
+    journal and a discarded collector, then measures a second load of a dataset with
+    the same keys and other values (``value_seed = seed + 1``): the load of data the
+    DBMS already holds. ``rollback_modes`` runs each cell with the undo journal on
+    (``True``) and off (``False``, the ``--no-rollback`` baseline).
+
+    ``failure`` (``"middle"`` or ``"end"``) makes every measured import fail on
+    purpose in one DBMS (``_failure_plan``) so that the run measures the rollback:
+    the expected ``ImportExecutionError`` is caught, and the run keeps its metrics,
+    the ``rollback`` ones included. Every such run builds its own faulty factories,
+    since the fault fires only in the first adapter a factory builds. It needs the
+    journal on. A run that leaves a journal pending makes the next import raise
+    ``PendingRollbackError``, which is not caught.
 
     ``on_run`` is called with every labeled run collected so far, right after each
     import finishes. A full matrix over large sizes takes a long time and results
@@ -155,6 +204,18 @@ def run_matrix(
         raise ValueError(
             f"unknown mode(s): {', '.join(unknown)}. Valid: {', '.join(_MODE_CONFIG)}"
         )
+    scenarios = list(scenarios)
+    bad_scenarios = [x for x in scenarios if x not in SCENARIOS]
+    if bad_scenarios:
+        raise ValueError(
+            f"unknown scenario(s): {', '.join(bad_scenarios)}. Valid: {', '.join(SCENARIOS)}"
+        )
+    rollback_modes = list(rollback_modes)
+    if failure is not None:
+        if failure not in FAILURES:
+            raise ValueError(f"unknown failure: {failure}. Valid: {', '.join(FAILURES)}")
+        if not all(rollback_modes):
+            raise ValueError("failure runs measure the rollback: they need the journal on")
     # Normalized like the CLI's --only: a name the config does not spell that way
     # would skip its cleaner and break the automatic rule.
     requested = [str(x).strip().lower() for x in only if str(x).strip()] if only else None
@@ -183,12 +244,17 @@ def run_matrix(
             cfg_name, _ = _MODE_CONFIG[mode]
             config_path = config_dir / cfg_name
             dpath = _ensure_dataset(data_dir, size, seed, mode, generate)
+            value_dpath = (
+                _ensure_dataset(data_dir, size, seed, mode, generate, value_seed=seed + 1)
+                if "repeated" in scenarios else None
+            )
             merged = load_cfg(config_path, dbms_config_path)
             cells.append({
                 "size": size,
                 "mode": mode,
                 "config_path": config_path,
                 "overrides": _overrides(mode, dpath),
+                "value_overrides": None if value_dpath is None else _overrides(mode, value_dpath),
                 "merged": merged,
                 "selected": requested or [b for b in _ALL_DBMS if b in merged],
             })
@@ -224,8 +290,11 @@ def run_matrix(
         for cell in cells:
             merged = cell["merged"]
             selected = cell["selected"]
-            for chunk_mb, batch in [(c, b) for c in cell["chunk_sizes"] for b in batch_sizes]:
-                key = (cell["size"], cell["mode"], chunk_mb, batch, rep)
+            axes = [(c, b, sc, rb) for c in cell["chunk_sizes"] for b in batch_sizes
+                    for sc in scenarios for rb in rollback_modes]
+            for chunk_mb, batch, scenario, rollback in axes:
+                key = (cell["size"], cell["mode"], chunk_mb, batch, rep,
+                       scenario, rollback, failure)
                 if key in already_measured:
                     continue
                 free_mb = available_mb()
@@ -233,30 +302,68 @@ def run_matrix(
                     block = merged.get(dbms)
                     if block is not None and dbms in cleaners:
                         cleaners[dbms](block)
+                if scenario == "repeated":
+                    # The data the measured import finds already in the DBMS.
+                    importer(
+                        cell["config_path"],
+                        dbms_config_path=dbms_config_path,
+                        collector=MetricsCollector(),
+                        show_data=False,
+                        only=selected,
+                        source_overrides=cell["overrides"],
+                        chunk_size_mb=chunk_mb,
+                        batch_size=batch,
+                        rollback=False,
+                    )
+                overrides = cell["value_overrides"] if scenario == "repeated" else cell["overrides"]
+                extra: Dict[str, object] = {}
+                if failure is not None:
+                    target, point = _failure_plan(failure, selected)
+                    extra["sink_factories"] = failing_sink_factories(
+                        default_sink_factories(), dbms=target, point=point, after_batches=1
+                    )
                 collector = MetricsCollector()
                 # Measure whole-import peak memory, the figure the chunk size
                 # trades against time.
                 if trace_memory:
                     tracemalloc.start()
                     tracemalloc.reset_peak()
-                importer(
-                    cell["config_path"],
-                    dbms_config_path=dbms_config_path,
-                    collector=collector,
-                    show_data=False,
-                    only=selected,
-                    source_overrides=cell["overrides"],
-                    chunk_size_mb=chunk_mb,
-                    batch_size=batch,
-                )
-                peak_mb: Optional[float] = None
-                if trace_memory:
-                    peak_mb = tracemalloc.get_traced_memory()[1] / _BYTES_PER_MB
-                    tracemalloc.stop()
+                failed = False
+                try:
+                    importer(
+                        cell["config_path"],
+                        dbms_config_path=dbms_config_path,
+                        collector=collector,
+                        show_data=False,
+                        only=selected,
+                        source_overrides=overrides,
+                        chunk_size_mb=chunk_mb,
+                        batch_size=batch,
+                        rollback=rollback,
+                        **extra,
+                    )
+                except ImportExecutionError as exc:
+                    if failure is None or INJECTED_FAILURE not in str(exc):
+                        raise
+                    failed = True
+                finally:
+                    peak_mb: Optional[float] = None
+                    if trace_memory:
+                        peak_mb = tracemalloc.get_traced_memory()[1] / _BYTES_PER_MB
+                        tracemalloc.stop()
+                if failure is not None and not failed:
+                    raise RuntimeError(
+                        f"The injected failure did not happen ({failure}): size {cell['size']} "
+                        "is too small for it, so the run measured no rollback. The failing "
+                        "DBMS needs a second write batch (more rows than the batch size, "
+                        f"{batch}) for 'middle'; use a larger size."
+                    )
                 labeled.append({
                     "size": cell["size"], "mode": cell["mode"], "chunk_mb": chunk_mb,
                     "batch_lines": batch, "free_memory_mb": free_mb,
                     "repetition": rep,
+                    "scenario": scenario, "rollback": rollback, "failure": failure,
+                    "journal_bytes": collector.journal_bytes or 0,
                     "peak_memory_mb": peak_mb,
                     "records": collector.to_records(),
                 })

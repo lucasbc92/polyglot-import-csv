@@ -14,7 +14,7 @@ import random
 import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Dict, Iterator, Tuple
+from typing import Dict, Iterator, Optional, Tuple
 
 # --- Column schemas: byte-identical to the real CSVs in data/ecommerce/ ---
 STOCK_COLUMNS: Tuple[str, ...] = (
@@ -150,7 +150,27 @@ def _order_date(master: random.Random) -> str:
     return dt.strftime("%Y-%m-%dT%H:%M:%S-05:00")
 
 
-def iter_source_rows(seed: int, rows: int) -> Iterator[Tuple[str, Dict[str, object]]]:
+def _redraw_values(value_seed: int, source: str, i: int, row: Dict[str, object]) -> None:
+    """Re-draw the value columns of ``row`` (keys and references stay), in the
+    generator's own ranges, from a stream of ``(value_seed, source, i)``."""
+    rng = random.Random(f"{value_seed}:{source}:{i}")
+    if source == "stock":
+        row["price"] = round(rng.uniform(5, 500), 2)
+        row["quantity_available"] = rng.randint(0, 100)
+    elif source == "purchase":
+        row["order_status"] = rng.choice(_STATUSES)
+        row["rating"] = rng.randint(1, 5)
+        row["quantity"] = rng.randint(1, 5)
+        row["comment"] = rng.choice(_COMMENTS)
+    elif source == "select_product":
+        row["suggested_product_count"] = rng.randint(1, 5)
+    elif source == "add_to_cart":
+        row["cart_quantity"] = rng.randint(1, 5)
+
+
+def iter_source_rows(
+    seed: int, rows: int, value_seed: Optional[int] = None
+) -> Iterator[Tuple[str, Dict[str, object]]]:
     """Yield ``(source_name, row_dict)`` in fixed order for a given ``(seed, rows)``.
 
     ``rows`` is the TOTAL row count across the four sources; the per-source split
@@ -158,7 +178,18 @@ def iter_source_rows(seed: int, rows: int) -> Iterator[Tuple[str, Dict[str, obje
     rows, then purchase, then select_product, then add_to_cart. ``stock`` defines
     the product key space; every foreign key references product ids in
     ``[1, n_stock]`` and users from the generated pool.
+
+    ``value_seed`` re-draws only the value columns (``_redraw_values``): the keys,
+    the references and the row order stay those of ``seed``, so a second load of
+    this dataset updates the rows the first one wrote instead of adding new ones.
     """
+    for i, (source, row) in enumerate(_base_rows(seed, rows)):
+        if value_seed is not None:
+            _redraw_values(value_seed, source, i, row)
+        yield source, row
+
+
+def _base_rows(seed: int, rows: int) -> Iterator[Tuple[str, Dict[str, object]]]:
     split = _split_rows(rows, seed)
     n_stock = split["stock"]
     nu = num_users(n_stock)
@@ -214,9 +245,12 @@ def iter_source_rows(seed: int, rows: int) -> Iterator[Tuple[str, Dict[str, obje
 
 
 def generate_dataset(
-    out_dir: "str | Path", rows: int, seed: int = 42, mode: str = "both"
+    out_dir: "str | Path", rows: int, seed: int = 42, mode: str = "both",
+    value_seed: Optional[int] = None,
 ) -> Dict[str, Path]:
     """Write the synthetic dataset. ``mode`` is ``multi``, ``combined``, or ``both``.
+
+    ``value_seed`` re-draws the value columns only (see ``iter_source_rows``).
 
     Returns a mapping of written keys (source names and/or ``"combined"``) to Paths.
     """
@@ -238,7 +272,7 @@ def generate_dataset(
             writers[src] = writer
             written[src] = path
         try:
-            for src, row in iter_source_rows(seed, rows):
+            for src, row in iter_source_rows(seed, rows, value_seed):
                 writers[src].writerow([row.get(c, "") for c in SOURCE_COLUMNS[src]])
         finally:
             for fh in handles.values():
@@ -249,7 +283,7 @@ def generate_dataset(
         with path.open("w", encoding="utf-8", newline="") as fh:
             writer = csv.writer(fh, lineterminator="\n")
             writer.writerow(JOIN_COLUMNS)
-            for src, row in iter_source_rows(seed, rows):
+            for src, row in iter_source_rows(seed, rows, value_seed):
                 writer.writerow([src] + [row.get(c, "") for c in JOIN_COLUMNS[1:]])
         written["combined"] = path
 

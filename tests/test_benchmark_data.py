@@ -172,3 +172,32 @@ def test_combined_byte_identical_for_same_seed(tmp_path):
     bd.generate_dataset(a, rows=20, seed=42, mode="combined")
     bd.generate_dataset(b, rows=20, seed=42, mode="combined")
     assert (a / bd.JOIN_FILE).read_bytes() == (b / bd.JOIN_FILE).read_bytes()
+
+
+def test_value_seed_keeps_every_key_and_changes_the_values():
+    a = list(bd.iter_source_rows(42, 1024))
+    b = list(bd.iter_source_rows(42, 1024, value_seed=43))
+    key_cols = ("product_id", "user_id", "order_number", "shopping_cart_id", "timestamp",
+                "selected_product_id", "cart_product_id")
+    assert [(s, {c: r[c] for c in key_cols if c in r}) for s, r in a] == [
+        (s, {c: r[c] for c in key_cols if c in r}) for s, r in b
+    ]
+    prices = lambda rows: [r["price"] for s, r in rows if s == "stock"]
+    assert prices(a) != prices(b)
+    for source, column in (("purchase", "rating"), ("select_product", "suggested_product_count"),
+                           ("add_to_cart", "cart_quantity")):
+        assert [r[column] for s, r in a if s == source] != [r[column] for s, r in b if s == source]
+
+
+def test_value_seed_is_deterministic_and_none_changes_nothing():
+    assert list(bd.iter_source_rows(42, 200, value_seed=7)) == list(
+        bd.iter_source_rows(42, 200, value_seed=7))
+    assert list(bd.iter_source_rows(42, 200, value_seed=None)) == list(bd.iter_source_rows(42, 200))
+
+
+def test_generate_dataset_writes_the_value_seed_dataset(tmp_path):
+    base = bd.generate_dataset(tmp_path / "a", 400, seed=42, mode="multi")
+    other = bd.generate_dataset(tmp_path / "b", 400, seed=42, mode="multi", value_seed=43)
+    assert base["stock"].read_text() != other["stock"].read_text()
+    first_cols = lambda p: [l.split(",")[0] for l in p.read_text().splitlines()]
+    assert first_cols(base["stock"]) == first_cols(other["stock"])

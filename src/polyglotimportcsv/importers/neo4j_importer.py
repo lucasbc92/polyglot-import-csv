@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Tuple
 
 import pandas as pd
 from neo4j import GraphDatabase
@@ -42,39 +42,14 @@ def props_from_row(row: pd.Series, ecfg: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
-def _dedupe_props(part_df, ecfg, key_name, props_from_row, seen: Optional[Set[Any]] = None):
-    """First-wins dedupe by key; returns (list-of-props, skipped_count).
-
-    ``seen`` defaults to a fresh set (one call = one dedupe scope). Pass a set
-    kept across calls (as ``Neo4jSink.write_batch`` does, keyed per partition)
-    to make first-wins hold across a whole streaming pass instead of just
-    within one batch.
-    """
-    if seen is None:
-        seen = set()
-    out, skipped = [], 0
-    for row in iter_rows(part_df):
-        props = props_from_row(row, ecfg)
-        kid = props.get(key_name)
-        if kid is None:
-            continue
-        if kid in seen:
-            skipped += 1
-            continue
-        seen.add(kid)
-        out.append(props)
-    return out, skipped
-
-
 def _merge_nodes_batched(session, plabel, key_name, props_list, advance, batch: int = 1000) -> int:
     q = (f"UNWIND $batch AS row "
-         f"MERGE (n:{plabel} {{{key_name}: row.k}}) SET n += row.props")
+         f"MERGE (n:{plabel} {{{key_name}: row.k}}) SET n = row.props")
     merged = 0
     for i in range(0, len(props_list), batch):
         chunk = props_list[i : i + batch]
-        payload = [{"k": p[key_name],
-                    "props": {k: v for k, v in p.items() if k != key_name}}
-                   for p in chunk]
+        # SET n = row.props replaces every property, so the key stays in the props.
+        payload = [{"k": p[key_name], "props": p} for p in chunk]
         session.execute_write(lambda tx, q=q, payload=payload: tx.run(q, batch=payload))
         merged += len(chunk)
         advance(len(chunk))
@@ -114,13 +89,13 @@ def _merge_rels_batched(
         f"UNWIND $batch AS row "
         f"MATCH (a:{from_label} {{{from_key}: row.a_id}}), "
         f"(b:{to_label} {{{to_key}: row.b_id}}) "
-        f"MERGE (a)-[r:{rel_type}{mk_block}]->(b) SET r += row.rprops"
+        f"MERGE (a)-[r:{rel_type}{mk_block}]->(b) SET r = row.props"
     )
     count = 0
     for i in range(0, len(rows), batch):
         chunk = rows[i : i + batch]
         payload = [
-            {"a_id": a_id, "b_id": b_id, "rprops": rest_props, "mk": mk_params}
+            {"a_id": a_id, "b_id": b_id, "props": {**mk_params, **rest_props}, "mk": mk_params}
             for a_id, b_id, rest_props, mk_params in chunk
         ]
         session.execute_write(lambda tx, q=q, payload=payload: tx.run(q, batch=payload))

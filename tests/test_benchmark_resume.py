@@ -20,6 +20,7 @@ def _labeled(size, mode, chunk_mb, repetition, *, seconds=1.0):
     return {
         "size": size, "mode": mode,
         "chunk_mb": chunk_mb, "batch_lines": 2048, "repetition": repetition,
+        "scenario": "initial", "rollback": True, "failure": None,
         "peak_memory_mb": 1.0,
         "records": [{"dbms": "postgres", "entity": "products",
                      "phase": "write", "rows": 10, "seconds": seconds}],
@@ -28,7 +29,7 @@ def _labeled(size, mode, chunk_mb, repetition, *, seconds=1.0):
 
 def _matrix(tmp_path, seen, **kwargs):
     def fake_importer(config_path, *, dbms_config_path, collector, show_data,
-                      only, source_overrides, chunk_size_mb, batch_size):
+                      only, source_overrides, chunk_size_mb, batch_size, rollback):
         seen.append(config_path)
         collector.record("postgres", "products", "write", rows=10, seconds=0.1)
         return []

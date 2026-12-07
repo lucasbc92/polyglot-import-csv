@@ -183,7 +183,12 @@ def _default_cassandra_session(conn: Dict[str, Any]):
         ) from e
     hosts = conn.get("hosts") or ["127.0.0.1"]
     port = int(conn.get("port", 9042))
-    cluster = Cluster(hosts, port=port, connect_timeout=5)
+    # Protocol v4: v5 adds segment framing with CRCs, and the pure-Python driver
+    # (3.30.0) drops a segment header split across two socket reads, so the next
+    # header fails its CRC and the connection dies (concurrent SELECTs returning
+    # rows trigger it; upstream PYTHON-1337). v4 has no segments. Keep v4 until the
+    # driver fixes PYTHON-1337; do not remove it before that.
+    cluster = Cluster(hosts, port=port, connect_timeout=5, protocol_version=4)
     cluster.connection_class = AsyncioConnection  # <-- Forces the driver to use asyncio instead of deleted asyncore
     session = cluster.connect()
     # Applies to every statement on this session; without it the driver's 10s
@@ -205,6 +210,21 @@ def _row_values(row, ordered_src: List[str], cql_by_src: Dict[str, str]) -> List
     return values
 
 
+def _execute_concurrent(
+    session, statement, params_list, concurrency: int = 64, *, raise_on_first_error: bool = True
+):
+    """Run ``statement`` once per parameter set, concurrently; results keep the input order."""
+    if execute_concurrent_with_args is None:
+        raise ImportExecutionError(
+            "Cassandra driver could not be loaded: cassandra.concurrent is unavailable. "
+            "Install the 'pyasyncore' package (pip install pyasyncore) on Python 3.12+; see DataStax docs."
+        )
+    return execute_concurrent_with_args(
+        session, statement, params_list,
+        concurrency=concurrency, raise_on_first_error=raise_on_first_error,
+    )
+
+
 def _write_batched(
     session,
     prepared,
@@ -223,16 +243,10 @@ def _write_batched(
     A node stalling on a flush or compaction under a bulk load would otherwise end
     the whole import (and, in the benchmark matrix, discard the runs still queued).
     """
-    if execute_concurrent_with_args is None:
-        raise ImportExecutionError(
-            "Cassandra driver could not be loaded: cassandra.concurrent is unavailable. "
-            "Install the 'pyasyncore' package (pip install pyasyncore) on Python 3.12+; see DataStax docs."
-        )
     pending = list(params_list)
     for attempt in range(retries + 1):
-        outcomes = execute_concurrent_with_args(
-            session, prepared, pending,
-            concurrency=concurrency, raise_on_first_error=False,
+        outcomes = _execute_concurrent(
+            session, prepared, pending, concurrency, raise_on_first_error=False
         )
         # A driver (or stub) that reports nothing is taken at its word: no failures.
         failed = [p for p, outcome in zip(pending, outcomes or []) if not outcome[0]]

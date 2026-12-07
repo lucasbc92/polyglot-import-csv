@@ -143,16 +143,6 @@ def test_neo4j_merge_nodes_batched_uses_unwind():
     assert len(rec["tx_run"]) == 3
 
 
-def test_dedupe_props_is_first_wins_and_counts_the_skipped():
-    from polyglotimportcsv.importers.neo4j_importer import _dedupe_props, props_from_row
-    df = pd.DataFrame({"user_id": ["u0", "u1", "u0", "u2", "u1"]})
-    props_list, skipped = _dedupe_props(
-        df, {"columns": {"user_id": {"is_key": True}}}, "user_id", props_from_row
-    )
-    assert [p["user_id"] for p in props_list] == ["u0", "u1", "u2"]   # first-wins
-    assert skipped == 2
-
-
 # ---------- Neo4j relationships ----------
 
 def test_neo4j_merge_rels_batched_uses_unwind():
@@ -188,7 +178,7 @@ def test_neo4j_merge_rels_batched_uses_unwind():
     q0, p0 = rel_batches[0]
     assert "row.mk.order_number" in q0                  # merge-key mapped into nested row.mk
     sample = p0["batch"][0]
-    assert set(sample.keys()) == {"a_id", "b_id", "rprops", "mk"}
+    assert set(sample.keys()) == {"a_id", "b_id", "props", "mk"}
     assert set(sample["mk"].keys()) == {"order_number"}
-    assert "order_number" not in sample["rprops"]        # merge key excluded from rprops
-    assert "rating" in sample["rprops"]
+    assert "SET r = row.props" in q0 and "+=" not in q0
+    assert sample["props"] == {"order_number": "o1", "rating": 1}   # SET r replaces: keys included

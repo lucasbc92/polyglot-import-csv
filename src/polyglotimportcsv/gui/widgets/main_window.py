@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import shlex
@@ -24,6 +23,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from polyglotimportcsv.business_exception import ConfigError
+from polyglotimportcsv.config_parser import read_config_file
 from polyglotimportcsv.gui import command as command_module
 from polyglotimportcsv.gui import launcher
 from polyglotimportcsv.gui import preflight
@@ -349,13 +350,13 @@ class MainWindow(QMainWindow):
             panel.setEnabled(enabled)
 
     def _declared_dbms(self) -> Optional[List[str]]:
-        """Names declared in the chosen dbms_config.json, or None if unreadable."""
+        """Names declared in the chosen DBMS configuration, or None if unreadable."""
         path = self.config_panel.dbms_config_path()
         if path is None or not path.is_file():
             return None
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (ValueError, OSError):
+            data = read_config_file(path, "DBMS config")
+        except (ConfigError, OSError, UnicodeDecodeError):
             return None
         if not isinstance(data, dict):
             return None

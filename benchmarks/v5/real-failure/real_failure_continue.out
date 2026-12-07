@@ -1,0 +1,8 @@
+23:56:50 --check-dbms exit=0
+23:56:50 pending journals: 1
+23:56:56 new import while pending (all up): exit=1; tail: ['         20261206-235310-604c99, started 2026-12-06T23:53:10, wrote to         ', '         postgres, mongodb, cassandra, redis, neo4j. Roll it back first:       ', '         polyglotimportcsv --config data/ecommerce/import_config.json          ', '         --rollback']
+23:57:09 --rollback exit=0; tail: ['  → Load config data\\ecommerce\\import_config.json', '  → Roll back 20261206-235310-604c99', '    Rolled back cassandra: 6144 records restored.', '  ✓ Rolled back 1 interrupted import(s)']
+23:57:14 --check-dbms exit=0
+23:57:23 all five equal to before: {'postgres': True, 'mongodb': True, 'cassandra': True, 'redis': True, 'neo4j': True}
+23:57:23 pending journals: 0
+23:59:16 new import after rollback: exit=0

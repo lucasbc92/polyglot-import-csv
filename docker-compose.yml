@@ -30,6 +30,10 @@ services:
 
   mongodb:
     image: mongo:7
+    # The WiredTiger cache defaults to half of (RAM - 1G), about 1.4G in the
+    # ~3.9G Docker VM, and grows with the data; with Cassandra and Neo4j beside
+    # it that left the 8G host out of memory during the benchmark campaign.
+    command: ["--wiredTigerCacheSizeGB", "0.5"]
     ports:
       - "27017:27017"
     healthcheck:
@@ -70,6 +74,12 @@ services:
     image: neo4j:5-community
     environment:
       NEO4J_AUTH: neo4j/password
+      # Without these, heap and page cache are sized from the VM's RAM and
+      # together grow past 1.5G; fixed at 512M each to keep the host out of
+      # memory during the benchmark campaign (same reason as MongoDB's cache).
+      NEO4J_server_memory_heap_initial__size: 512m
+      NEO4J_server_memory_heap_max__size: 512m
+      NEO4J_server_memory_pagecache_size: 512m
     ports:
       - "7474:7474"
       - "7687:7687"

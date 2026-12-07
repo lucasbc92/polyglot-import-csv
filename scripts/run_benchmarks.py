@@ -36,7 +36,7 @@ CHECKPOINT_NAME = "benchmark_checkpoint.json"
 #: under different axes describe a different matrix, and mixing them would
 #: silently corrupt the medians.
 RESUME_KEYS = ("seed", "sizes", "modes", "chunk_sizes", "batch_sizes", "repetitions",
-               "trace_memory")
+               "trace_memory", "scenarios", "rollback", "failure")
 
 
 def resume_runs(path: Path, meta: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -95,6 +95,16 @@ def _parse_str_list(raw: str) -> List[str]:
     return [x.strip() for x in raw.split(",") if x.strip()]
 
 
+def _parse_rollback(raw: str) -> List[bool]:
+    """``on``, ``off`` or ``on,off`` as the list of journal settings, in the order given."""
+    modes = {"on": True, "off": False}
+    names = _parse_str_list(raw)
+    bad = [n for n in names if n not in modes]
+    if bad or not names:
+        raise ValueError(f"--rollback takes on, off or on,off; got {raw!r}")
+    return [modes[n] for n in dict.fromkeys(names)]
+
+
 def _checkpoint_writer(out_dir: Path, metadata: Dict[str, Any]):
     """Return an ``on_run`` callback that rewrites the raw-runs checkpoint file."""
     path = out_dir / CHECKPOINT_NAME
@@ -139,6 +149,19 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                              "instead of resolving them again: the memory campaign then "
                              "measures the blocks the timing campaign measured. Needs "
                              "--chunk-sizes auto.")
+    parser.add_argument("--scenarios", default="initial",
+                        help="Comma-separated load scenarios (default: initial). 'initial' loads "
+                             "into emptied DBMS; 'repeated' loads the data once, then measures a "
+                             "second load of the same keys with other values (--seed + 1 draws "
+                             "them).")
+    parser.add_argument("--rollback", default="on",
+                        help="Undo journal: 'on' (default), 'off' (the --no-rollback baseline) or "
+                             "'on,off' to measure both.")
+    parser.add_argument("--failure", default="none", choices=("none", "middle", "end"),
+                        help="Make every import fail on purpose, to measure the rollback "
+                             "(default: none): 'middle' fails the DBMS in the middle of the "
+                             "import order in a write, 'end' the last one when it closes. Needs "
+                             "--rollback on.")
     parser.add_argument("--seed", type=int, default=42, help="Generator seed (default: 42).")
     parser.add_argument("--no-trace-memory", dest="trace_memory", action="store_false",
                         help="Do not run imports under tracemalloc. peak_memory_mb is then "
@@ -174,13 +197,24 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     only = _parse_str_list(args.only) or None
     chunk_sizes = None if args.chunk_sizes.strip() == "auto" else _parse_int_list(args.chunk_sizes)
     batch_sizes = _parse_int_list(args.batch_sizes)
+    scenarios = _parse_str_list(args.scenarios)
+    try:
+        rollback_modes = _parse_rollback(args.rollback)
+    except ValueError as e:
+        logging.getLogger(__name__).error("%s", e)
+        return 2
+    failure = None if args.failure == "none" else args.failure
+    if failure is not None and not all(rollback_modes):
+        logging.getLogger(__name__).error("--failure needs --rollback on: it measures the rollback.")
+        return 2
 
     meta = environment_metadata(args.config_dir, {})
     meta.update({"seed": args.seed, "sizes": sizes, "modes": modes,
                  "trace_memory": args.trace_memory,
                  "repetitions": args.repetitions,
                  "chunk_sizes": "auto" if chunk_sizes is None else chunk_sizes,
-                 "batch_sizes": batch_sizes})
+                 "batch_sizes": batch_sizes,
+                 "scenarios": scenarios, "rollback": rollback_modes, "failure": failure})
     if chunk_sizes is None:
         meta["auto_chunks"] = {}
     if args.auto_chunks_from is not None:
@@ -224,6 +258,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             completed=completed,
             trace_memory=args.trace_memory,
             auto_chunks=meta.get("auto_chunks"),
+            scenarios=scenarios, rollback_modes=rollback_modes, failure=failure,
         )
     except Exception:
         # A matrix over large sizes runs for tens of minutes: the failure that

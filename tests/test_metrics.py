@@ -36,8 +36,8 @@ def test_zero_seconds_has_no_rate():
     assert c.entries()[0].rows_per_second is None
 
 
-def test_the_phases_are_the_three_reads():
-    assert metrics.PHASES == ("infer", "validate", "write")
+def test_the_phases_are_the_reads_the_journal_and_the_rollback():
+    assert metrics.PHASES == ("infer", "validate", "write", "journal", "rollback")
 
 
 def _read_rows(config_path: Path) -> dict:

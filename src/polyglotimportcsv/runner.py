@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
+from datetime import datetime
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Callable, ContextManager, Dict, Iterable, Iterator, List, Optional, Set, Tuple
@@ -15,9 +16,12 @@ from rich.text import Text
 from polyglotimportcsv import casting, metrics
 from polyglotimportcsv.auto_size import auto_chunk_mb
 from polyglotimportcsv.business_exception import (
+    BusinessException,
     ConfigError,
     DataValidationError,
     DbmsUnavailableError,
+    ImportExecutionError,
+    PendingRollbackError,
 )
 from polyglotimportcsv.config_parser import load_config, load_dbms_config, resolve_dbms_config_path
 from polyglotimportcsv.data_preview import StreamDataPreview
@@ -33,6 +37,7 @@ from polyglotimportcsv.dbms_check import (
 )
 from polyglotimportcsv.dbms_sink import SinkFactory
 from polyglotimportcsv.import_plan import DEFAULT_BATCH_LINES, ImportPlan, plan_import
+from polyglotimportcsv.rollback import RollbackResult, remove_journal, rollback_run
 from polyglotimportcsv.stream_binding import entity_source_names
 from polyglotimportcsv.stream_runner import StreamCounts, run_stream_import
 from polyglotimportcsv.reporting import (
@@ -53,6 +58,14 @@ from polyglotimportcsv.stream_source import (
     read_source_headers,
 )
 from polyglotimportcsv.system_memory import available_mb
+from polyglotimportcsv.undo_journal import (
+    JournalHeader,
+    RunJournal,
+    find_journals,
+    journal_root,
+    new_run_id,
+    target_identity,
+)
 from polyglotimportcsv.validation import DBMS_NAMES, validate_headers
 
 logger = logging.getLogger(__name__)
@@ -280,6 +293,63 @@ def _resolve_sizes(
     }
 
 
+def _journals() -> Tuple[List[RunJournal], List[RunJournal]]:
+    """``find_journals`` of the journal folder; an unreadable folder is a business error."""
+    root = journal_root()
+    try:
+        return find_journals(root)
+    except OSError as exc:
+        raise ImportExecutionError(
+            f"The rollback journal folder {root} cannot be read: {exc}"
+        ) from exc
+
+
+def _running_message(journal: RunJournal) -> str:
+    header = journal.header
+    return (
+        f"Another import is running (run {header.run_id}, started {header.started_at}, "
+        f"writing to {', '.join(header.dbms_order)})"
+    )
+
+
+def _refuse_pending_journal(config_path: Path) -> None:
+    """Stop a real import while another one runs or an interrupted one still has to be
+    rolled back."""
+    pending, running = _journals()
+    if running:
+        raise ImportExecutionError(
+            f"{_running_message(running[0])}. Wait for it to finish, then import again."
+        )
+    if pending:
+        oldest = pending[0].header
+        raise PendingRollbackError(
+            f"An interrupted import is waiting to be rolled back: run {oldest.run_id}, "
+            f"started {oldest.started_at}, wrote to {', '.join(oldest.dbms_order)}. "
+            f"Roll it back first: polyglotimportcsv --config {config_path.as_posix()} --rollback"
+        )
+
+
+def _open_journal(
+    config_path: Path, dbms_config_path: Optional[str | Path], plan: ImportPlan
+) -> RunJournal:
+    header = JournalHeader(
+        new_run_id(),
+        datetime.now().isoformat(timespec="seconds"),
+        str(config_path.resolve()),
+        str(resolve_dbms_config_path(config_path, dbms_config_path).resolve()),
+        list(plan.dbms_names),
+        {d: target_identity(d, plan.config[d]) for d in plan.dbms_names},
+    )
+    root = journal_root()
+    try:
+        return RunJournal.create(root, header)
+    except OSError as exc:
+        raise ImportExecutionError(
+            f"The rollback journal could not be created in {root}: {exc}. Nothing was written; "
+            "fix the folder (or set POLYGLOTIMPORTCSV_JOURNAL_DIR), or import with --no-rollback."
+        ) from exc
+
+
 def run_import(
     config_path: str | Path,
     *,
@@ -294,6 +364,7 @@ def run_import(
     chunk_size_mb: Optional[float] = None,
     batch_size: Optional[int] = None,
     sink_factories: Optional[Dict[str, SinkFactory]] = None,
+    rollback: bool = True,
 ) -> List[str]:
     """
     Check everything, then import, in three reads of the sources.
@@ -314,6 +385,13 @@ def run_import(
     ``True`` shows every row, ``False`` none, and ``None`` (the default) the
     first ``sample_size`` rows of each partition plus its total; ``benchmark``
     implies ``False``. Returns the summary lines, one per partition.
+
+    A real import first refuses to start while another import is running
+    (``ImportExecutionError``) or an interrupted run's journal is pending
+    (``PendingRollbackError``). With ``rollback`` (the default) the write is journaled;
+    when it fails or is interrupted (Ctrl+C) it is undone from the journal, and the
+    error reports what was rolled back and what stays pending. A successful run deletes
+    its journal. ``rollback=False`` writes no journal: a failure leaves partial data.
     """
     config_path = Path(config_path)
     banner("Polyglot Import CSV", subtitle=f"mode: {'dry-run' if dry_run else 'import'}")
@@ -338,6 +416,7 @@ def run_import(
 
     if not dry_run:
         _require_dbms(config_path, dbms_config_path, config, only)
+        _refuse_pending_journal(config_path)
 
     sizes = _resolve_sizes(config, config_path.parent, dbms_names, source_overrides,
                            chunk_size_mb, batch_size)
@@ -380,14 +459,46 @@ def run_import(
         success("Finished dry-run — nothing was written")
         return lines
 
-    step("Write")
-    with cast_warnings.without_repeats():
-        counts = run_stream_import(
-            plan,
-            sink_factories=sink_factories or default_sink_factories(),
-            on_batch=preview.observe,
-            collector=collector,
-        )
+    journal: Optional[RunJournal] = None
+    if not rollback:
+        warn("Rollback is off (--no-rollback): a failed write leaves partial data in the DBMS.")
+    factories = sink_factories or default_sink_factories()
+    try:
+        # Inside the try: a Ctrl+C right after the journal exists still rolls back.
+        if rollback:
+            journal = _open_journal(config_path, dbms_config_path, plan)
+            kv("Rollback journal", journal.path)
+        step("Write")
+        with cast_warnings.without_repeats():
+            counts = run_stream_import(
+                plan,
+                sink_factories=factories,
+                on_batch=preview.observe,
+                collector=collector,
+                journal=journal,
+            )
+        if journal is not None:
+            # First thing after the write: a Ctrl+C from here on must not leave a
+            # successful import pending, for --rollback to undo.
+            journal.mark_done()
+    except (BusinessException, KeyboardInterrupt) as exc:
+        if journal is None:
+            raise
+        reason = "Interrupted" if isinstance(exc, KeyboardInterrupt) else str(exc).rstrip(".")
+        warn(f"{reason} — rolling back")
+        step("Roll back")
+        sizes["journal_bytes"] = collector.journal_bytes = journal.size_bytes
+        try:
+            result = rollback_run(
+                journal, factories, {d: plan.config[d] for d in plan.dbms_names},
+                collector=collector,
+            )
+        finally:
+            journal.release()  # the run ends here: what is left is pending, not running
+        kept = f"kept in {journal.path}" if journal.path.exists() else "removed"
+        kv("Rollback journal", f"{sizes['journal_bytes']} bytes, {kept}")
+        _print_summary([], collector, benchmark, config_path, plan, sizes)
+        raise ImportExecutionError(f"{reason}. {result.summary(config_path)}") from exc
     preview.finish()
     # Validation and write run the same code over the same rows, so a difference is a
     # defect of the tool. What was written stays written: a warning, not a failure.
@@ -399,7 +510,86 @@ def run_import(
                     f"{dbms} · {partition}: {written.get(partition, 0)} row(s) written, "
                     f"but the validation read counted {validated.get(partition, 0)}"
                 )
+    if journal is not None:
+        sizes["journal_bytes"] = collector.journal_bytes = journal.size_bytes
+        if remove_journal(journal):
+            kv("Rollback journal", f"{sizes['journal_bytes']} bytes, removed")
     lines = _summary_lines(counts)
     _print_summary(lines, collector, benchmark, config_path, plan, sizes)
     success(f"Finished import — {len(lines)} partition(s) written")
     return lines
+
+
+def _check_targets(
+    config_path: Path, journal: RunJournal, dbms_config_path: Optional[str | Path]
+) -> Dict:
+    """The connection settings for ``journal``, after checking they point where it wrote.
+
+    The settings come from ``dbms_config_path``, else from the file the run registered
+    when that still exists, else from the default next to ``config_path``.
+    """
+    header = journal.header
+    if dbms_config_path is None and Path(header.dbms_config_path).is_file():
+        dbms_config_path = header.dbms_config_path
+    config = load_config(config_path, dbms_config_path)
+    used = resolve_dbms_config_path(config_path, dbms_config_path)
+    for dbms in header.dbms_order:
+        recorded = header.targets[dbms]
+        if dbms not in config:
+            raise ConfigError(
+                f"{dbms} is not in {config_path.name}, so it is not the one the interrupted "
+                f"run wrote to (run {header.run_id}). Nothing was rolled back."
+            )
+        current = target_identity(dbms, config[dbms])
+        if current != recorded:
+            raise ConfigError(
+                f"The {dbms} target in {used.name} is not the one the interrupted run wrote to "
+                f"(run {header.run_id}). It wrote to {recorded}; these settings point to "
+                f"{current}. Pass the right --dbms-config. Nothing was rolled back."
+            )
+    return config
+
+
+def run_rollback(
+    config_path: str | Path,
+    *,
+    dbms_config_path: Optional[str | Path] = None,
+    sink_factories: Optional[Dict[str, SinkFactory]] = None,
+) -> List[RollbackResult]:
+    """Undo every interrupted import still in the journal folder (CLI --rollback).
+
+    While another import is running nothing is rolled back (``ImportExecutionError``):
+    its journal is not interrupted, and undoing others under it would mix their data.
+    Before touching any DBMS, every pending journal is checked against the connection
+    settings: each DBMS it wrote to must be configured and point to the server the run
+    recorded, otherwise ``ConfigError``. Journals are then undone newest first; a DBMS
+    that cannot be restored stays pending and ``ImportExecutionError`` says how to retry.
+    """
+    config_path = Path(config_path)
+    banner("Polyglot Import CSV", subtitle="mode: rollback")
+    pending, running = _journals()
+    if running:
+        raise ImportExecutionError(
+            f"{_running_message(running[0])}; its journal is not interrupted. Wait for it "
+            "to finish, then run --rollback again. Nothing was rolled back."
+        )
+    if not pending:
+        note("Nothing to roll back")
+        return []
+
+    step("Load config", str(config_path))
+    configs = [_check_targets(config_path, journal, dbms_config_path) for journal in pending]
+    factories = sink_factories or default_sink_factories()
+    results: List[RollbackResult] = []
+    for journal, config in reversed(list(zip(pending, configs))):
+        step("Roll back", journal.header.run_id)
+        results.append(
+            rollback_run(
+                journal, factories, {d: config[d] for d in journal.header.dbms_order}
+            )
+        )
+    failed = [r.summary(config_path) for r in results if not r.ok]
+    if failed:
+        raise ImportExecutionError("\n".join(failed))
+    success(f"Rolled back {len(results)} interrupted import(s)")
+    return results

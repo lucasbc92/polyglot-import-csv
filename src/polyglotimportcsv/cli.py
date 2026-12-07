@@ -13,7 +13,7 @@ from polyglotimportcsv.business_exception import BusinessException
 from polyglotimportcsv.dbms_check import not_ready_message
 from polyglotimportcsv.import_plan import DEFAULT_BATCH_LINES, MAX_BATCH_LINES, MIN_BATCH_LINES
 from polyglotimportcsv.reporting import DEFAULT_SAMPLE_SIZE, error, kv, setup_reporting
-from polyglotimportcsv.runner import run_check, run_import
+from polyglotimportcsv.runner import run_check, run_import, run_rollback
 from polyglotimportcsv.stream_source import MAX_CHUNK_MB, MIN_CHUNK_MB
 
 logger = logging.getLogger(__name__)
@@ -73,6 +73,18 @@ def _parse_source_overrides(pairs: Tuple[str, ...]) -> Dict[str, str]:
     is_flag=True,
     help="Only check that the target DBMS answer, show how to start the ones "
     "that do not, and exit (0 when all are up). Imports nothing.",
+)
+@click.option(
+    "--rollback",
+    "rollback_only",
+    is_flag=True,
+    help="Undo the interrupted import recorded in the rollback journal, then exit.",
+)
+@click.option(
+    "--no-rollback",
+    "no_rollback",
+    is_flag=True,
+    help="Write without the rollback journal: a failed write leaves partial data.",
 )
 @click.option(
     "--only",
@@ -140,6 +152,8 @@ def main(
     dbms_config_path: Path,
     dry_run: bool,
     check_dbms_only: bool,
+    rollback_only: bool,
+    no_rollback: bool,
     only: str,
     chunk_size_mb: Optional[int],
     batch_size: Optional[int],
@@ -153,6 +167,30 @@ def main(
     _ensure_utf8_output()
     if check_dbms_only and (dry_run or benchmark):
         raise click.UsageError("--check-dbms cannot be combined with --dry-run or --benchmark.")
+    if rollback_only:
+        # --rollback undoes every interrupted import as it was recorded: these options
+        # would be ignored, so they are refused rather than silently dropped.
+        used = [
+            name
+            for name, given in (
+                ("--dry-run", dry_run),
+                ("--no-rollback", no_rollback),
+                ("--benchmark", benchmark),
+                ("--check-dbms", check_dbms_only),
+                ("--only", bool(only)),
+                ("--source", bool(source_pairs)),
+                ("--chunk-size", chunk_size_mb is not None),
+                ("--batch-size", batch_size is not None),
+                ("--show-data/--no-data", show_data is not None),
+                ("--sample", sample_size is not None),
+            )
+            if given
+        ]
+        if used:
+            raise click.UsageError(
+                f"--rollback cannot be combined with {', '.join(used)}; "
+                "it only takes --config, --dbms-config and --log-level."
+            )
     if sample_size is not None and show_data is not None:
         raise click.UsageError(
             "--sample only applies to the sample display; "
@@ -164,6 +202,9 @@ def main(
     only_list = [x.strip() for x in only.split(",") if x.strip()] if only else None
     overrides = _parse_source_overrides(source_pairs)
     try:
+        if rollback_only:
+            run_rollback(config_path, dbms_config_path=dbms_config_path)
+            return
         if check_dbms_only:
             report = run_check(config_path, dbms_config_path=dbms_config_path, only=only_list)
             if not report.ok:
@@ -181,7 +222,14 @@ def main(
             benchmark=benchmark,
             chunk_size_mb=chunk_size_mb,
             batch_size=batch_size,
+            rollback=not no_rollback,
         )
+    except KeyboardInterrupt:
+        error(
+            "Interrupted. If the import had started writing, run: "
+            f"polyglotimportcsv --config {config_path.as_posix()} --rollback"
+        )
+        sys.exit(130)
     except BusinessException as e:
         error(str(e))
         sys.exit(1)

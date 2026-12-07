@@ -105,7 +105,9 @@ class ConfigPanel(QGroupBox):
             edit.setText(text)
 
     def _ask_for_file(self, title: str, start: str) -> str:
-        chosen, _ = QFileDialog.getOpenFileName(self, title, start, "JSON (*.json);;All files (*)")
+        chosen, _ = QFileDialog.getOpenFileName(
+            self, title, start, "JSON or YAML (*.json *.yaml *.yml);;All files (*)"
+        )
         return chosen
 
 

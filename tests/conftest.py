@@ -41,3 +41,9 @@ def reads(monkeypatch):
 
     monkeypatch.setattr(ss, "_read_chunks", counting)
     return calls
+
+
+@pytest.fixture(autouse=True)
+def _journal_dir(monkeypatch, tmp_path):
+    """No test touches the user's real undo-journal folder."""
+    monkeypatch.setenv("POLYGLOTIMPORTCSV_JOURNAL_DIR", str(tmp_path / "journal"))

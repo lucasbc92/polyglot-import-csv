@@ -101,6 +101,17 @@ def validate_dbms_entities(
             raise MappingError(
                 f"Entity '{ename}' in '{dbms}' must have exactly one is_key column."
             )
+        if dbms in ("postgres", "mongodb") and not _key_leaves(be.cfg):
+            raise MappingError(
+                f"Entity '{ename}' in '{dbms}' must have at least one is_key column."
+            )
+        if dbms == "mongodb":
+            for path, field_key, spec in iter_leaf_columns(be.cfg):
+                if spec.get("is_key") and path:
+                    raise MappingError(
+                        f"Entity '{ename}' in 'mongodb': is_key column '{field_key}' "
+                        f"must be at the top level of the document."
+                    )
         if dbms == "cassandra" and not be.cfg.get("cassandra_partition"):
             raise MappingError(
                 f"Entity '{ename}' in 'cassandra' must declare a non-empty cassandra_partition."

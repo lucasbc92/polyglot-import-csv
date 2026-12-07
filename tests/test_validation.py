@@ -35,6 +35,38 @@ def test_nested_columns_rejected_for_flat_dbms():
         validate_dbms_entities("postgres", {}, {"t": be})
 
 
+def test_postgres_entity_without_key_is_refused():
+    be = _be("products", {"columns": {"a": {}}}, ["a", "_source"])
+    with pytest.raises(
+        MappingError, match="Entity 'products' in 'postgres' must have at least one is_key column"
+    ):
+        validate_dbms_entities("postgres", {}, {"products": be})
+
+
+def test_mongodb_entity_without_key_is_refused():
+    be = _be("product_catalog", {"columns": {"a": {}}}, ["a", "_source"])
+    with pytest.raises(
+        MappingError,
+        match="Entity 'product_catalog' in 'mongodb' must have at least one is_key column",
+    ):
+        validate_dbms_entities("mongodb", {}, {"product_catalog": be})
+
+
+def test_mongodb_key_inside_a_subdocument_is_refused():
+    cfg = {"columns": {"a": {"is_key": True}, "category": {"category_id": {"is_key": True}}}}
+    be = _be("product_catalog", cfg, ["a", "category_id", "_source"])
+    with pytest.raises(
+        MappingError, match="is_key column 'category_id' must be at the top level of the document"
+    ):
+        validate_dbms_entities("mongodb", {}, {"product_catalog": be})
+
+
+def test_mongodb_nested_columns_are_fine_beside_a_top_level_key():
+    cfg = {"columns": {"a": {"is_key": True}, "category": {"category_id": {}}}}
+    be = _be("product_catalog", cfg, ["a", "category_id", "_source"])
+    validate_dbms_entities("mongodb", {}, {"product_catalog": be})
+
+
 def test_filter_on_unknown_column_raises():
     be = _be("t", {"columns": {"a": {}}, "filters": [{"column": "x", "operator": "==", "value": 1}]},
              ["a", "_source"])
@@ -49,7 +81,8 @@ def test_cassandra_partition_must_exist():
 
 
 def test_postgres_relationship_targets_checked():
-    frm = _be("orders", {"columns": {"product_id": {}}}, ["product_id", "_source"])
+    frm = _be("orders", {"columns": {"oid": {"is_key": True}, "product_id": {}}},
+              ["oid", "product_id", "_source"])
     to = _be("products", {"columns": {"product_id": {"is_key": True}}}, ["product_id", "_source"])
     bcfg = {"relationships": {"r": {"from": "orders", "to": "products", "foreign_key": "product_id"}}}
     validate_dbms_entities("postgres", bcfg, {"orders": frm, "products": to})
@@ -60,7 +93,8 @@ def test_postgres_relationship_targets_checked():
 
 def _fk_to_email(users_columns):
     """``orders.email -> users.email`` where ``users`` maps ``users_columns``."""
-    frm = _be("orders", {"columns": {"email": {}}}, ["email", "_source"])
+    frm = _be("orders", {"columns": {"oid": {"is_key": True}, "email": {}}},
+              ["oid", "email", "_source"])
     to = _be("users", {"columns": users_columns}, ["uid", "email", "_source"])
     rel = {"from": "orders", "to": "users", "foreign_key": "email"}
     return {"relationships": {"r": rel}}, {"orders": frm, "users": to}
@@ -69,7 +103,6 @@ def _fk_to_email(users_columns):
 @pytest.mark.parametrize("users_columns,actual_key", [
     ({"uid": {"is_key": True}, "email": {}}, "uid"),
     ({"uid": {"is_key": True}, "email": {"is_key": True}}, "uid, email"),  # composite
-    ({"uid": {}, "email": {}}, "none"),
 ])
 def test_a_postgres_foreign_key_must_reference_the_key_of_the_to_entity(users_columns, actual_key):
     bcfg, bound = _fk_to_email(users_columns)
@@ -85,7 +118,8 @@ def test_a_postgres_foreign_key_to_the_key_of_the_to_entity_is_valid():
     bcfg, bound = _fk_to_email({"email": {"is_key": True}, "uid": {}})
     validate_dbms_entities("postgres", bcfg, bound)
     # references_key names the target column, which schema_column may rename
-    frm = _be("orders", {"columns": {"user": {}}}, ["user", "_source"])
+    frm = _be("orders", {"columns": {"oid": {"is_key": True}, "user": {}}},
+              ["oid", "user", "_source"])
     to = _be("users", {"columns": {"id": {"is_key": True, "schema_column": "uid"}}}, ["id", "_source"])
     rel = {"from": "orders", "to": "users", "foreign_key": "user", "references_key": "uid"}
     validate_dbms_entities("postgres", {"relationships": {"r": rel}}, {"orders": frm, "users": to})
@@ -172,7 +206,7 @@ def test_validate_headers_expands_auto_mapped_columns_from_the_header():
 def test_validate_headers_only_checks_the_requested_dbms():
     cfg = {"sources": {"s": "s.csv"},
            "postgres": {"entities": {"t": {"source": "s", "columns": {"nope": {}}}}},
-           "mongodb": {"entities": {"t": {"source": "s", "columns": {"a": {}}}}}}
+           "mongodb": {"entities": {"t": {"source": "s", "columns": {"a": {"is_key": True}}}}}}
     validate_headers(cfg, {"s": ["a"]}, (), ["mongodb"])
 
 
@@ -188,12 +222,9 @@ def test_kv_and_graph_entities_need_exactly_one_key(dbms):
     validate_dbms_entities(dbms, {}, {"t": one})
 
 
-@pytest.mark.parametrize("dbms", ["postgres", "mongodb", "cassandra"])
-def test_other_dbms_do_not_need_a_key_column(dbms):
-    cfg = {"columns": {"a": {}}}
-    if dbms == "cassandra":
-        cfg["cassandra_partition"] = ["a"]
-    validate_dbms_entities(dbms, {}, {"t": _be("t", cfg, ["a", "_source"])})
+def test_cassandra_does_not_need_a_key_column():
+    cfg = {"columns": {"a": {}}, "cassandra_partition": ["a"]}
+    validate_dbms_entities("cassandra", {}, {"t": _be("t", cfg, ["a", "_source"])})
 
 
 def test_cassandra_entity_needs_a_partition():
@@ -213,10 +244,10 @@ def _each(column):
 
 @pytest.mark.parametrize("end", ["from", "to"])
 def test_postgres_relationship_endpoint_cannot_use_each(end):
-    frm_cfg = {"columns": {"product_id": {}}}
+    frm_cfg = {"columns": {"oid": {"is_key": True}, "product_id": {}}}
     to_cfg = {"columns": {"product_id": {"is_key": True}}}
     (frm_cfg if end == "from" else to_cfg)["filters"] = _each("product_id")
-    frm = _be("orders", frm_cfg, ["product_id", "_source"])
+    frm = _be("orders", frm_cfg, ["oid", "product_id", "_source"])
     to = _be("products", to_cfg, ["product_id", "_source"])
     bcfg = {"relationships": {"r": {"from": "orders", "to": "products", "foreign_key": "product_id"}}}
     with pytest.raises(MappingError, match="'each' filter"):

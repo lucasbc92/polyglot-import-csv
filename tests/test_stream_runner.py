@@ -537,3 +537,49 @@ def test_inspect_rows_sees_file_row_positions_of_a_union_across_chunks(tmp_path)
 
     assert seen == [("a", 1, "a1"), ("a", 3, "a3"), ("a", 5, "a5")] + [
         ("b", i, f"b{i}") for i in range(5)]
+
+
+class _JournalFakeSink(_FakeSink):
+    """A fake sink with the rollback contract the journaled wrapper needs."""
+
+    def missing_partition(self, partition_name, binding):
+        return []
+
+    def snapshot(self, partition_name, binding, batch):
+        from polyglotimportcsv.undo_journal import BeforeImage
+
+        return BeforeImage("rows", partition_name, ("id",), [(0,)] * len(batch), [])
+
+    def snapshot_relationships(self, rname, rspec, from_binding, to_binding, batch):
+        from polyglotimportcsv.undo_journal import BeforeImage
+
+        return BeforeImage("edges", rname, ("id",), [(0,)] * len(batch), [])
+
+
+def test_run_stream_import_journals_each_dbms_and_records_its_cost(tmp_path):
+    from polyglotimportcsv.undo_journal import JournalHeader, RunJournal
+
+    plan = plan_import(_pg_and_neo4j_config(tmp_path), tmp_path, dbms_names=["postgres", "neo4j"])
+    header = JournalHeader("r1", "2026-12-05T10:00:00", "c.json", "d.json", ["postgres", "neo4j"], {})
+    journal = RunJournal.create(tmp_path / "j", header)
+    collector = MetricsCollector()
+
+    counts = sr.run_stream_import(
+        plan,
+        sink_factories={"postgres": lambda c: _JournalFakeSink(), "neo4j": lambda c: _JournalFakeSink()},
+        collector=collector,
+        journal=journal,
+    )
+
+    kinds = [(r.kind, r.dbms) for r in journal.refs() if r.kind in ("DbmsStarted", "DbmsDone")]
+    assert kinds == [
+        ("DbmsStarted", "postgres"), ("DbmsDone", "postgres"),
+        ("DbmsStarted", "neo4j"), ("DbmsDone", "neo4j"),
+    ]
+    metrics = collector.entries()
+    assert {(m.dbms, m.phase) for m in metrics if m.phase == "journal"} == {
+        ("postgres", "journal"), ("neo4j", "journal")
+    }
+    for m in metrics:
+        if m.phase == "journal":
+            assert m.rows == sum(counts.written[m.dbms].values()) > 0

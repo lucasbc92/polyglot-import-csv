@@ -149,3 +149,49 @@ def test_runs_that_differ_only_in_batch_are_separate_rows_with_median_free_memor
     _, csv_path = br.write_consolidated(results, {"timestamp": "t"}, out_dir=tmp_path)
     header = csv_path.read_text(encoding="utf-8").splitlines()[0].split(",")
     assert header[3:5] == ["chunk_mb", "batch_lines"] and header[-1] == "free_memory_mb"
+
+
+def _labeled(scenario, rollback, failure, seconds):
+    run = _run(1000, "multi", 0, seconds)
+    run.update(scenario=scenario, rollback=rollback, failure=failure)
+    return run
+
+
+def test_results_group_by_scenario_rollback_and_failure(tmp_path):
+    runs = [_labeled("initial", True, None, 0.2), _labeled("initial", False, None, 0.1),
+            _labeled("repeated", True, None, 0.3), _labeled("initial", True, "middle", 0.4)]
+    results = br.median_results(runs)
+    assert [(r["scenario"], r["rollback"], r["failure"], r["median_seconds"]) for r in results] == [
+        ("initial", True, None, 0.2), ("initial", False, None, 0.1),
+        ("repeated", True, None, 0.3), ("initial", True, "middle", 0.4),
+    ]
+    _, csv_path = br.write_consolidated(results, {"timestamp": "t"}, out_dir=tmp_path)
+    rows = list(csv.DictReader(open(csv_path, newline="", encoding="utf-8")))
+    assert [(r["scenario"], r["rollback"], r["failure"]) for r in rows][-1] == ("initial", "True", "middle")
+
+
+def test_runs_without_the_new_labels_read_as_initial_without_journal():
+    old = br.median_results([_run(1000, "multi", 0, 0.2)])[0]
+    assert (old["scenario"], old["rollback"], old["failure"]) == ("initial", False, None)
+
+
+def test_journal_and_rollback_phases_are_kept_in_the_results():
+    run = _run(1000, "multi", 0, 0.2)
+    run["records"] += [
+        {"dbms": "postgres", "entity": "*", "phase": "journal", "rows": 100, "seconds": 0.05,
+         "rows_per_second": 2000.0},
+        {"dbms": "postgres", "entity": "*", "phase": "rollback", "rows": 100, "seconds": 0.07,
+         "rows_per_second": 1400.0},
+    ]
+    assert [r["phase"] for r in br.median_results([run])] == ["write", "journal", "rollback"]
+
+
+def test_journal_bytes_is_the_median_per_cell_and_old_runs_read_as_zero():
+    runs = []
+    for rep, size in enumerate((100, 300, 200)):
+        run = _run(1000, "multi", rep, 0.2)
+        run["journal_bytes"] = size
+        runs.append(run)
+    assert br.median_results(runs)[0]["journal_bytes"] == 200
+    assert br.median_results([_run(1000, "multi", 0, 0.2)])[0]["journal_bytes"] == 0
+    assert "journal_bytes" in br._RESULT_FIELDS

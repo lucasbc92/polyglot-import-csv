@@ -72,7 +72,7 @@
       "product_catalog": {
         "source": "stock",
         "columns": {
-          "product_id": {},
+          "product_id": { "is_key": true },
           "product_name": {},
           "product_variant": {},
           "product_brand": {},
@@ -92,7 +92,7 @@
       "orders": {
         "source": "purchase",
         "columns": {
-          "order_number": {},
+          "order_number": { "is_key": true },
           "user_id": {},
           "order_date": {},
           "order_status": {},

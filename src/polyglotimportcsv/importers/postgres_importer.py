@@ -9,15 +9,25 @@ from psycopg2 import sql
 
 
 def build_insert_sql(schema: str, table: str, cols: List[str], pks: List[str]) -> "sql.Composed":
-    """Build the ``INSERT ... VALUES %s [ON CONFLICT (pks) DO NOTHING]`` statement."""
+    """Build the ``INSERT ... VALUES %s`` statement.
+
+    With ``pks`` a repeated key replaces the row (``ON CONFLICT (pks) DO UPDATE SET``
+    every other column); if every column is a key there is nothing to update and the
+    conflict does nothing. A batch must not repeat a key: the caller keeps the last row.
+    """
     fq = sql.SQL("{}.{}").format(sql.Identifier(schema), sql.Identifier(table))
     col_sql = sql.SQL(", ").join(map(sql.Identifier, cols))
     base = sql.SQL("INSERT INTO {} ({}) VALUES %s").format(fq, col_sql)
-    if pks:
-        return base + sql.SQL(" ON CONFLICT ({}) DO NOTHING").format(
-            sql.SQL(", ").join(map(sql.Identifier, pks))
-        )
-    return base
+    if not pks:
+        return base
+    conflict = sql.SQL(" ON CONFLICT ({})").format(sql.SQL(", ").join(map(sql.Identifier, pks)))
+    rest = [c for c in cols if c not in pks]
+    if not rest:
+        return base + conflict + sql.SQL(" DO NOTHING")
+    updates = sql.SQL(", ").join(
+        sql.SQL("{} = EXCLUDED.{}").format(sql.Identifier(c), sql.Identifier(c)) for c in rest
+    )
+    return base + conflict + sql.SQL(" DO UPDATE SET ") + updates
 
 
 def _connect(conn: Dict[str, Any]):

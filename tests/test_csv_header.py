@@ -59,7 +59,7 @@ def test_automatic_mapping_imports_without_a_header_and_loses_the_first_row(tmp_
     # column names, and that row is not imported.
     _write(tmp_path)
     sources = {"stock": "stock.csv"}
-    cfg = {"sources": sources, "postgres": {"entities": {"stock": {}}}}
+    cfg = {"sources": sources, "postgres": {"entities": {"stock": {"auto_map": True, "columns": {"1": {"is_key": True}}}}}}
     validate_headers(cfg, read_source_headers(sources, tmp_path), [], ["postgres"])
     plan = plan_import(cfg, tmp_path, dbms_names=["postgres"])
     assert plan.profiles["stock"].rows == 2
