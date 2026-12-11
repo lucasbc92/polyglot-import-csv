@@ -103,6 +103,9 @@ class MainWindow(QMainWindow):
         splitter.addWidget(form)
         splitter.addWidget(self.console_panel)
         splitter.setStretchFactor(1, 1)
+        # Collapsible, the form could be dragged to 0 px; closeEvent saved
+        # that and every launch restored it, leaving only the console.
+        splitter.setCollapsible(0, False)
         self.console_panel.setMinimumHeight(160)
         self.splitter = splitter
 

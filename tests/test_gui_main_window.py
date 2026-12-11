@@ -594,3 +594,31 @@ def test_stopping_a_check_does_not_ask_for_confirmation(window, monkeypatch):
     monkeypatch.setattr(window.process, "stop", lambda: stopped.append(1))
     window.on_stop()
     assert stopped == [1]
+
+
+def test_a_saved_collapsed_form_is_shown_again_on_restore(qtbot, tmp_path):
+    """Dragging the splitter handle to the top once saved the form at 0 px.
+
+    Every later launch restored that state, so the window showed only the
+    console, with the handle stuck against the top edge. The form must not
+    collapse, and a state saved before that rule must not hide it either.
+    """
+    from PySide6.QtWidgets import QSplitter, QWidget
+
+    old = QSplitter(Qt.Vertical)
+    old.addWidget(QWidget())
+    old.addWidget(QWidget())
+    old.resize(800, 900)
+    old.show()
+    old.setSizes([0, 900])
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.IniFormat)
+    settings.setValue("splitter", old.saveState())
+    old.close()
+
+    widget = MainWindow(settings=settings)
+    qtbot.addWidget(widget)
+    widget.show()
+    qtbot.waitExposed(widget)
+
+    assert not widget.splitter.isCollapsible(0)
+    assert widget.splitter.sizes()[0] > 0
