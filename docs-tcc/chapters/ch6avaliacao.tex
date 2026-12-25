@@ -82,7 +82,7 @@ processadores que partilha a memória do computador com a ferramenta. O Cassandr
 único nó, com fator de replicação 1 e \textit{heap} de 1~GB. Com os contêineres no ar, restavam
 922~MB livres quando os blocos foram escolhidos.
 
-\begin{table}[H]
+\begin{table}[htbp]
   \caption{Imagens Docker dos SGBDs utilizadas na avaliação.}
   \label{tab:ambiente-sgbds}
   \centering
@@ -102,7 +102,7 @@ A carga gravada é a do cenário exemplo completo, e o que cada SGBD recebe ajud
 tempos de escrita. A Tabela~\ref{tab:carga-sgbd} resume essa carga: o Cassandra grava os
 eventos das quatro fontes, enquanto o Redis grava só as seleções e os carrinhos.
 
-\begin{table}[H]
+\begin{table}[htbp]
   \caption{O que cada SGBD grava no cenário exemplo, e de quais fontes.}
   \label{tab:carga-sgbd}
   \centering
@@ -138,7 +138,7 @@ A Tabela~\ref{tab:fases} divide o tempo de uma importação entre as fases. A es
 no modo multifonte, responde por $79{,}8\%$ do tempo, e as leituras de inferência e de
 validação, juntas, pelos $20{,}2\%$ restantes.
 
-\begin{table}[H]
+\begin{table}[htbp]
   \caption{Tempo por fase de uma importação ($N = \num{262144}$), em segundos. Campanha de tempo.}
   \label{tab:fases}
   \centering
@@ -165,7 +165,7 @@ A Tabela~\ref{tab:escrita-sgbd} abre a escrita por SGBD, com as linhas que cada 
 tempo e a vazão. A vazão varia por uma ordem de grandeza, de \num{9310} linhas por segundo no
 Redis a $969$ no Cassandra.
 
-\begin{table}[H]
+\begin{table}[htbp]
   \caption{Escrita por SGBD em uma importação multifonte ($N = \num{262144}$), com as linhas antes da eliminação de duplicatas. Campanha de tempo.}
   \label{tab:escrita-sgbd}
   \centering
@@ -196,7 +196,7 @@ compradores, que viram \num{3043} nós \texttt{User} no Neo4j.
 
 Os dois modos gravam os mesmos dados. A Tabela~\ref{tab:multi-combined} os compara.
 
-\begin{table}[H]
+\begin{table}[htbp]
   \caption{Multifonte \textit{versus} combinado ($N = \num{262144}$). Tempos da campanha de tempo; picos da campanha de memória.}
   \label{tab:multi-combined}
   \centering
@@ -245,7 +245,7 @@ vários tipos de evento.
 A Tabela~\ref{tab:escala} mostra o tempo total, o tempo por linha e o pico de memória nos seis
 volumes, com o bloco de cada célula indicado na Tabela~\ref{tab:qp5-auto}.
 
-\begin{table}[H]
+\begin{table}[htbp]
   \caption{Tempo total, tempo por linha e pico de memória por volume. Tempos da campanha de tempo; picos da campanha de memória.}
   \label{tab:escala}
   \centering
@@ -278,7 +278,7 @@ cada volume o tempo da importação de \num{1024} linhas, que é quase só custo
 a $1{,}01$ e $1{,}04$. A Figura~\ref{fig:escala} mostra que os pontos dos dois modos
 acompanham a reta de crescimento linear.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
   \centering
   \begin{tikzpicture}
     \begin{loglogaxis}[
@@ -322,7 +322,7 @@ chaves distintas guardados pela validação e pela escrita no Neo4j.
 A Tabela~\ref{tab:custo-validacao} mostra a fração do tempo total ocupada pelas leituras de
 inferência e de validação.
 
-\begin{table}[H]
+\begin{table}[htbp]
   \caption{Fração do tempo total ocupada pelas leituras de inferência e de validação. Campanha de tempo.}
   \label{tab:custo-validacao}
   \centering
@@ -351,7 +351,7 @@ lotes de 512 a \num{8192} linhas, com bloco de 128~MB. Nesse volume, a maior fon
 \texttt{purchase}, ocupa cerca de 95{,}5~MB na memória: os blocos de 16 a 64~MB a leem em
 pedaços, e os de 128 e 256~MB, inteira. A Tabela~\ref{tab:qp5-bloco} mostra o efeito do bloco.
 
-\begin{table}[H]
+\begin{table}[htbp]
   \caption{Efeito do tamanho do bloco de leitura ($N = \num{131072}$, multifonte, lote de \num{2048} linhas).}
   \label{tab:qp5-bloco}
   \centering
@@ -383,7 +383,7 @@ O lote de gravação não teve efeito mensurável (Tabela~\ref{tab:qp5-lote}). O
 de \num{8192}, na terceira; essas margens são da ordem da variação de uma mesma célula entre
 passadas, que foi de $3{,}5\%$ a $24\%$.
 
-\begin{table}[H]
+\begin{table}[htbp]
   \caption{Efeito do tamanho do lote de gravação ($N = \num{131072}$, multifonte, bloco de 128~MB).}
   \label{tab:qp5-lote}
   \centering
@@ -409,7 +409,7 @@ arquivos mais cerca de 1,08~MB por MB de bloco, foi ajustado com as campanhas ex
 de escalabilidade. A Tabela~\ref{tab:qp5-auto} mostra o bloco escolhido em cada célula da
 campanha deste capítulo.
 
-\begin{table}[H]
+\begin{table}[htbp]
   \caption{Bloco de leitura escolhido pela regra automática, em MB, com cerca de 920~MB de memória livre.}
   \label{tab:qp5-auto}
   \centering
@@ -440,7 +440,7 @@ também com o importador de cada SGBD, da forma como um usuário a escreveria se
 Os roteiros estão na pasta \texttt{benchmarks/\allowbreak native-baseline} do repositório. A
 Tabela~\ref{tab:nativos-carga} resume o que cada SGBD exigiu além do próprio importador.
 
-\begin{table}[H]
+\begin{table}[htbp]
   \caption{O que a carga do cenário exemplo exige além do importador nativo de cada SGBD.}
   \label{tab:nativos-carga}
   \centering
@@ -466,7 +466,7 @@ comandos do Redis, executados em cinco etapas separadas. Com a Polyglot Import C
 arquivo de importação do Apêndice~\ref{ap:config} e um comando. A
 Tabela~\ref{tab:nativos-comparacao} resume as diferenças.
 
-\begin{table}[H]
+\begin{table}[htbp]
   \caption{Importadores nativos e Polyglot Import CSV na carga do cenário exemplo.}
   \label{tab:nativos-comparacao}
   \centering

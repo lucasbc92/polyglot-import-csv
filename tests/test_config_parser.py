@@ -1,11 +1,13 @@
 """Config loading and JSON Schema validation (split import / DBMS configs)."""
 
+import json
 from pathlib import Path
 
 import pytest
 
 from polyglotimportcsv.business_exception import BusinessException, ConfigError
 from polyglotimportcsv.config_parser import (
+    expand_env,
     load_config,
     load_dbms_config,
     merge_configs,
@@ -32,6 +34,34 @@ def test_import_schema_rejects_connection_block():
     }
     with pytest.raises(BusinessException):
         validate_import_config_schema(data)
+
+
+def _redis_entity(**extra):
+    return {"sources": {"s": "s.csv"},
+            "redis": {"entities": {"x": {"columns": {"k": {"is_key": True}, "v": {}}, **extra}}}}
+
+
+def test_import_schema_accepts_value_type_hash():
+    validate_import_config_schema(_redis_entity(value_type="hash"))
+
+
+def test_import_schema_rejects_unknown_value_type():
+    with pytest.raises(BusinessException):
+        validate_import_config_schema(_redis_entity(value_type="xml"))
+
+
+def _mongo_entity(columns):
+    return {"sources": {"s": "s.csv"}, "mongodb": {"entities": {"o": {"columns": columns}}}}
+
+
+def test_import_schema_accepts_an_array_of_one_template():
+    validate_import_config_schema(_mongo_entity({"k": {"is_key": True}, "itens": [{"p": {}}]}))
+
+
+@pytest.mark.parametrize("bad", [[], [{"p": {}}, {"q": {}}], [{}], ["p"]])
+def test_import_schema_rejects_other_lists(bad):
+    with pytest.raises(BusinessException):
+        validate_import_config_schema(_mongo_entity({"k": {"is_key": True}, "itens": bad}))
 
 
 def test_import_schema_rejects_invalid_csv_column_type():
@@ -323,3 +353,130 @@ def test_dbms_schema_error_names_the_field_it_refuses():
     with pytest.raises(BusinessException) as err:
         validate_dbms_config({"version": 1, "postgres": {"connection": {"port": "x"}}})
     assert "$.postgres.connection.port" in str(err.value)
+
+
+def _redis_with_template(template):
+    return {
+        "sources": {"pessoas": "pessoas.csv"},
+        "redis": {"entities": {"pessoa": {
+            "source": "pessoas", "key_template": template,
+            "columns": {"cpf": {"is_key": True}},
+        }}},
+    }
+
+
+def test_import_schema_accepts_key_template():
+    validate_import_config_schema(_redis_with_template("pessoa:{cpf}"))
+
+
+@pytest.mark.parametrize("template", ["p:{c-f}", "p:{", "p:}", ""])
+def test_import_schema_rejects_malformed_key_template(template):
+    with pytest.raises(BusinessException):
+        validate_import_config_schema(_redis_with_template(template))
+
+
+# --- ${VAR} in the DBMS config (robustness, project 5) ---
+
+def test_expand_env_replaces_a_reference_anywhere_in_a_value():
+    data = {"mongodb": {"connection": {"uri": "mongodb://app:${MP}@h:27017"}}}
+    assert expand_env(data, {"MP": "s3"}) == {"mongodb": {"connection": {"uri": "mongodb://app:s3@h:27017"}}}
+
+
+def test_expand_env_reaches_list_items_and_leaves_numbers_and_keys():
+    data = {"cassandra": {"connection": {"hosts": ["${H}"], "port": 9042}}, "${K}": "x"}
+    assert expand_env(data, {"H": "10.0.0.1", "K": "no"}) == {
+        "cassandra": {"connection": {"hosts": ["10.0.0.1"], "port": 9042}}, "${K}": "x"}
+
+
+def test_expand_env_double_dollar_writes_a_literal_reference():
+    assert expand_env({"p": "a$${X}b$c"}, {}) == {"p": "a${X}b$c"}
+
+
+def test_expand_env_empty_value_is_a_value():
+    assert expand_env({"p": "${E}"}, {"E": ""}) == {"p": ""}
+
+
+def test_expand_env_unset_variable_names_it_and_where():
+    with pytest.raises(ConfigError, match=r"^Environment variable PG_PASSWORD is not set "
+                       r"\(used in postgres\.connection\.password\)\.$"):
+        expand_env({"postgres": {"connection": {"password": "${PG_PASSWORD}"}}}, {})
+
+
+def test_expand_env_names_list_items_by_index():
+    with pytest.raises(ConfigError, match=r"used in cassandra\.connection\.hosts\[1\]"):
+        expand_env({"cassandra": {"connection": {"hosts": ["a", "${H}"]}}}, {})
+
+
+@pytest.mark.parametrize("text", ["${PG PASSWORD}", "${1X}", "${X", "${}"])
+def test_expand_env_malformed_reference_is_refused(text):
+    with pytest.raises(ConfigError, match=r"postgres\.connection\.password") as e:
+        expand_env({"postgres": {"connection": {"password": text}}}, {"X": "secret-value"})
+    assert "secret-value" not in str(e.value)
+
+
+def test_load_dbms_config_expands_before_the_schema(tmp_path, monkeypatch):
+    monkeypatch.setenv("PIC_T_PW", "pw1")
+    p = tmp_path / "dbms_config.json"
+    p.write_text(json.dumps({"version": 1, "postgres": {"connection": {"password": "${PIC_T_PW}"}}}))
+    assert load_dbms_config(p)["postgres"]["connection"]["password"] == "pw1"
+
+
+@pytest.mark.parametrize("conn, missing", [({"user": "u"}, "password"), ({"password": "p"}, "user")])
+def test_cassandra_needs_user_and_password_together(tmp_path, conn, missing):
+    p = tmp_path / "dbms_config.json"
+    p.write_text(json.dumps({"version": 1, "cassandra": {"connection": {
+        "hosts": ["127.0.0.1"], "keyspace": "k", **conn}}}))
+    with pytest.raises(ConfigError, match=f"cassandra.connection.{missing}"):
+        load_dbms_config(p)
+
+
+# --- Cassandra replication block ---
+
+def _cass_with_replication(replication):
+    return {"version": 1, "cassandra": {
+        "connection": {"hosts": ["127.0.0.1"], "keyspace": "k"}, "replication": replication}}
+
+
+@pytest.mark.parametrize("replication", [
+    {"class": "SimpleStrategy", "replication_factor": 3},
+    {"class": "NetworkTopologyStrategy", "dc1": 3},
+])
+def test_replication_accepted(replication):
+    validate_dbms_config(_cass_with_replication(replication))
+
+
+@pytest.mark.parametrize("replication", [
+    {"replication_factor": 3},
+    {"class": "SimpleStrategy"},
+    {"class": "SimpleStrategy", "replication_factor": 0},
+    {"class": "SimpleStrategy", "replication_factor": 1, "dc1": 3},
+    {"class": "NetworkTopologyStrategy"},
+    {"class": "NetworkTopologyStrategy", "dc1": "3"},
+    {"class": "Other", "replication_factor": 1},
+])
+def test_replication_refused(replication):
+    with pytest.raises(ConfigError):
+        validate_dbms_config(_cass_with_replication(replication))
+
+
+def test_merge_configs_carries_the_cassandra_replication():
+    replication = {"class": "SimpleStrategy", "replication_factor": 3}
+    merged = merge_configs(
+        {"sources": {"s": "s.csv"}, "cassandra": {"entities": {}}},
+        {"version": 1, "cassandra": {"connection": {"hosts": ["h"], "keyspace": "k"},
+                                     "replication": replication}},
+    )
+    assert merged["cassandra"]["replication"] == replication
+
+
+def test_start_hints_keep_their_variable_references(tmp_path, monkeypatch):
+    # A start hint is printed when the DBMS is down: expanding it would print the secret,
+    # and the literal reference is the shell-ready form anyway.
+    monkeypatch.setenv("PIC_T_PW", "s3cr3t")
+    command = "docker run -e POSTGRES_PASSWORD=${PIC_T_PW} postgres"
+    p = tmp_path / "dbms_config.json"
+    p.write_text(json.dumps({"version": 1, "postgres": {
+        "connection": {"password": "${PIC_T_PW}"}, "start": {"command": command}}}))
+    loaded = load_dbms_config(p)
+    assert loaded["postgres"]["start"]["command"] == command
+    assert loaded["postgres"]["connection"]["password"] == "s3cr3t"

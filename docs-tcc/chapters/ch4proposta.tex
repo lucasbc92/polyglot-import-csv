@@ -20,7 +20,7 @@ SGBD recebe, e o arquivo de conexão, que diz como alcançar cada SGBD. A ferram
 entradas e grava os dados nos SGBDs que o arquivo de importação cita, entre os suportados:
 PostgreSQL, MongoDB, Cassandra, Redis e Neo4j.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
   \centering
   \begin{tikzpicture}[
       font=\figfonte,
@@ -74,7 +74,7 @@ A Figura~\ref{fig:pipeline} abre a caixa central da Figura~\ref{fig:overview}: m
 cinco etapas por que os dados passam dentro da ferramenta e o que cada uma produz. As quatro
 primeiras só leem e conferem; apenas a quinta grava nos SGBDs.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
   \centering
   \begin{tikzpicture}[
       font=\figfonte,
@@ -159,7 +159,7 @@ dela: o projeto poliglota, em que se decide que dados vão para cada SGBD e em q
 conforme a forma como serão consultados (Capítulo~\ref{cap:fundamentacao}). A ferramenta não
 toma essa decisão; ela executa o projeto.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
   \centering
   \begin{tikzpicture}[
       font=\figfonte,
@@ -261,7 +261,7 @@ arquivos estão em \texttt{data/\allowbreak ecommerce/}. Os dados desse cenário
 quatro tipos de evento de uma loja virtual, resumidos na Tabela~\ref{tab:eventos-ecommerce};
 todo evento registra também o instante e o usuário.
 
-\begin{table}[H]
+\begin{table}[htbp]
   \caption{Tipos de evento do cenário exemplo.}
   \label{tab:eventos-ecommerce}
   \centering
@@ -293,7 +293,7 @@ A Figura~\ref{fig:import-schema} mostra a estrutura do schema do arquivo de impo
 raiz até as folhas; o asterisco marca os campos que o JSON Schema exige. A
 Tabela~\ref{tab:partes-importacao} resume a finalidade de cada parte.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
   \centering
   \includegraphics[width=14.5cm]{images/figure8-import-schema}
   \caption{Estrutura do JSON Schema de importação (\texttt{import\_config}).}
@@ -302,7 +302,7 @@ Tabela~\ref{tab:partes-importacao} resume a finalidade de cada parte.
   {\footnotesize Fonte: Elaborado pelo autor (2026).}
 \end{figure}
 
-\begin{table}[H]
+\begin{table}[htbp]
   \caption{Partes do arquivo de importação.}
   \label{tab:partes-importacao}
   \centering
@@ -469,7 +469,7 @@ valor: textos como \texttt{NULL} ou \texttt{NA} continuam sendo texto. Antes de 
 leitura de inferência percorre cada arquivo inteiro, em blocos, e classifica cada coluna pela
 primeira regra da Tabela~\ref{tab:regras-tipos} que os seus valores não vazios satisfazem.
 
-\begin{table}[H]
+\begin{table}[htbp]
   \caption{Regras de classificação das colunas, na ordem em que são aplicadas.}
   \label{tab:regras-tipos}
   \centering
@@ -639,7 +639,7 @@ PostgreSQL, e o descritor opcional \texttt{start}. Todo SGBD que aparece no arqu
 importação precisa ter o seu bloco aqui. A Listagem~\ref{lst:conexao-exemplo} mostra o início
 do arquivo do cenário exemplo.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
   \centering
   \includegraphics[width=0.75\textwidth]{images/figure9-dbms-schema}
   \caption{Estrutura do JSON Schema de conexão (\texttt{dbms\_config}).}
@@ -690,7 +690,7 @@ Antes de gravar, a ferramenta confere as entradas em três etapas de validação
 Figura~\ref{fig:config-pipeline}. Cada etapa só começa se a anterior passou, e qualquer
 problema encerra a execução com erro, sem gravar nada em nenhum SGBD.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
   \centering
   \includegraphics[width=\textwidth]{images/figure10-config-pipeline}
   \caption{As três etapas de validação, todas antes da gravação.}
@@ -750,7 +750,7 @@ e o que foi gravado permanece.
 A Figura~\ref{fig:import-algorithm} mostra os passos de uma importação, desde o comando até
 a gravação em cada SGBD.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
   \centering
   \includegraphics[width=15.2cm]{images/figure11-import-algorithm}
   \caption{Passos do fluxo de execução da importação.}
@@ -819,7 +819,7 @@ cópias alteradas dos arquivos: uma data inválida em \texttt{purchase}, um
 \texttt{product\_id} vazio em \texttt{stock} e um produto comprado que não existe no estoque.
 Em cada caso, a execução termina com a mensagem \texttt{nothing was written}.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
   \centering
   \includegraphics[width=12cm]{images/figure11b-import-example}
   \caption{Caminho da primeira linha de \texttt{stock} no cenário exemplo, com três problemas induzidos em cópias alteradas dos arquivos.}
@@ -834,7 +834,7 @@ $N$ e pertence à categoria \texttt{Categoria}$N$; todos os eventos de estoque o
 02/11/2023, e a data da última reposição repete o instante do evento. O
 Apêndice~\ref{ap:csv} traz todas as colunas.
 
-\begin{table}[H]
+\begin{table}[htbp]
   \caption{Linhas da fonte \texttt{stock}, com as colunas de identificação resumidas.}
   \label{tab:csv-stock}
   \centering
@@ -866,7 +866,7 @@ leem de \texttt{stock}, e \texttt{orders} lê as oito compras de \texttt{purchas
 estrangeiras ligam produtos a categorias e pedidos a produtos. Como \texttt{price} é
 declarada \texttt{NUMERIC(14,2)}, os preços ficam com duas casas decimais.
 
-\begin{table}[H]
+\begin{table}[htbp]
   \caption{Relação \texttt{inventory} gravada no PostgreSQL a partir da fonte \texttt{stock}.}
   \label{tab:pg-inventory}
   \centering
@@ -913,7 +913,7 @@ que atende à consulta típica desse modelo, o histórico de um usuário. A
 Tabela~\ref{tab:cassandra-particao} mostra a partição de \texttt{user1}, com um evento de cada
 fonte; cada fonte preenche só as colunas do seu evento.
 
-\begin{table}[H]
+\begin{table}[htbp]
   \caption{Partição do usuário \texttt{user1} na tabela \texttt{user\_activity\_log} (Cassandra).}
   \label{tab:cassandra-particao}
   \centering
@@ -974,7 +974,7 @@ A simulação executa os passos 1, 2, 4 e 5 da Figura~\ref{fig:import-algorithm}
 contagens da Tabela~\ref{tab:dryrun}: as linhas que cada destino receberia, depois dos
 filtros e da divisão por \texttt{each}.
 
-\begin{table}[H]
+\begin{table}[htbp]
   \caption{Linhas a gravar em cada destino, segundo a simulação do cenário exemplo.}
   \label{tab:dryrun}
   \centering
@@ -1049,7 +1049,7 @@ de linhas é entregue ao adaptador, e o que sobra espera o próximo bloco. No fi
 resto de cada destino vira um último lote, menor. A Tabela~\ref{tab:lote-sgbd} mostra o que
 cada adaptador faz com o lote que recebe e o que acontece quando uma chave se repete.
 
-\begin{table}[H]
+\begin{table}[htbp]
   \caption{O que um lote vira em cada SGBD.}
   \label{tab:lote-sgbd}
   \centering
@@ -1244,7 +1244,7 @@ arquivo de importação (opção \texttt{-{}-source}). O bloco, o lote e o regis
 não aparecem no formulário: os dois primeiros são escolhidos pela CLI, e o terceiro serve à
 avaliação, não ao uso cotidiano.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
   \centering
   \includegraphics[width=0.9\textwidth]{images/figure12-gui-ocioso}
   \caption{Interface gráfica antes da execução, com uma configuração multifonte escolhida e
@@ -1262,7 +1262,7 @@ editor e volta à janela, a validação é refeita. A leitura dos dados e a cone
 ficam para a execução, porque os arquivos podem ser grandes e a interface precisa responder a
 cada clique.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
   \centering
   \includegraphics[width=0.9\textwidth]{images/figure15-gui-erro}
   \caption{Erro detectado antes da execução: a mensagem da CLI, com o caminho do campo
@@ -1282,7 +1282,7 @@ terminal, e o botão principal passa a interromper o processo. Ao fim, a barra d
 mostra o desfecho, o tempo total e o arquivo de registro da sessão, como na
 Figura~\ref{fig:gui-sucesso}. O botão \textit{Check DBMSs} executa a verificação dos SGBDs.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
   \centering
   \includegraphics[width=0.9\textwidth]{images/figure14-gui-sucesso}
   \caption{Simulação concluída, com o tempo total e o arquivo de registro da sessão na barra

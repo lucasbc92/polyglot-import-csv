@@ -71,10 +71,35 @@
             "port": { "type": "integer" },
             "keyspace": { "type": "string" },
             "protocol_version": { "type": "integer" },
+            "user": { "type": "string" },
+            "password": { "type": "string" },
             "request_timeout": { "type": "number", "exclusiveMinimum": 0, "description": "Client-side request timeout in seconds (default 30). The driver's own default of 10s is short for a bulk load." }
           },
           "required": ["hosts", "keyspace"],
           "additionalProperties": false
+        },
+        "replication": {
+          "description": "CQL replication map used only when the tool creates the keyspace (default SimpleStrategy, factor 1).",
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "class": { "const": "SimpleStrategy" },
+                "replication_factor": { "type": "integer", "minimum": 1 }
+              },
+              "required": ["class", "replication_factor"],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "class": { "const": "NetworkTopologyStrategy" }
+              },
+              "required": ["class"],
+              "minProperties": 2,
+              "additionalProperties": { "type": "integer", "minimum": 1 }
+            }
+          ]
         },
         "start": { "$ref": "#/$defs/start" }
       },

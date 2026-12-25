@@ -21,7 +21,9 @@ from polyglotimportcsv.business_exception import (
     DataValidationError,
     DbmsUnavailableError,
     ImportExecutionError,
+    JournalCorruptError,
     PendingRollbackError,
+    TargetSchemaError,
 )
 from polyglotimportcsv.config_parser import load_config, load_dbms_config, resolve_dbms_config_path
 from polyglotimportcsv.data_preview import StreamDataPreview
@@ -29,6 +31,8 @@ from polyglotimportcsv.data_validation import print_validation_report, validate_
 from polyglotimportcsv.dbms_check import (
     DOWN,
     INVALID,
+    REFUSED,
+    STARTING,
     UP,
     DbmsCheckReport,
     check_dbms,
@@ -37,13 +41,20 @@ from polyglotimportcsv.dbms_check import (
 )
 from polyglotimportcsv.dbms_sink import SinkFactory
 from polyglotimportcsv.import_plan import DEFAULT_BATCH_LINES, ImportPlan, plan_import
-from polyglotimportcsv.rollback import RollbackResult, remove_journal, rollback_run
+from polyglotimportcsv.rollback import (
+    RollbackResult,
+    corrupt_journal_message,
+    read_refs,
+    remove_journal,
+    rollback_run,
+)
 from polyglotimportcsv.stream_binding import entity_source_names
 from polyglotimportcsv.stream_runner import StreamCounts, run_stream_import
 from polyglotimportcsv.reporting import (
     DEFAULT_SAMPLE_SIZE,
     dbms_text,
     banner,
+    error,
     kv,
     metrics_table,
     note,
@@ -58,7 +69,9 @@ from polyglotimportcsv.stream_source import (
     read_source_headers,
 )
 from polyglotimportcsv.system_memory import available_mb
+from polyglotimportcsv.target_schema import CHECKED_DBMS, check_target_schema, format_differences
 from polyglotimportcsv.undo_journal import (
+    ROLLING_BACK,
     JournalHeader,
     RunJournal,
     find_journals,
@@ -77,7 +90,7 @@ def _print_dbms_line(line: str) -> None:
     print_rich(out)
 
 
-_STATE_STYLE = {UP: "green", DOWN: "red", INVALID: "red"}
+_STATE_STYLE = {UP: "green", DOWN: "red", INVALID: "red", REFUSED: "red", STARTING: "yellow"}
 
 
 def _dbms_targets(config: Dict, only: Optional[Iterable[str]]) -> List[str]:
@@ -115,6 +128,10 @@ def _print_dbms_check(report: DbmsCheckReport, dbms_config_path: Path) -> None:
         note(f"Fix the connection settings in {dbms_config_path.name}:")
         for line in report.fixes:
             _print_command(line)
+    if report.waits:
+        note("Not ready yet:")
+        for line in report.waits:
+            _print_command(line)
     if report.starts:
         note("To start the DBMS that are down, run in a terminal:")
         for line in report.starts:
@@ -128,11 +145,15 @@ def _check_dbms_step(
     dbms_config_path: Optional[str | Path],
     config: Dict,
     only: Optional[Iterable[str]],
+    collector: Optional[metrics.MetricsCollector] = None,
 ) -> DbmsCheckReport:
     step("Check DBMS")
     path = resolve_dbms_config_path(config_path, dbms_config_path)
     report = check_dbms(_dbms_targets(config, only), load_dbms_config(path), path)
     _print_dbms_check(report, path)
+    if collector is not None:
+        for status in report.statuses:
+            collector.record(status.dbms, "*", metrics.CHECK_PHASE, rows=0, seconds=status.seconds)
     return report
 
 
@@ -141,9 +162,10 @@ def _require_dbms(
     dbms_config_path: Optional[str | Path],
     config: Dict,
     only: Optional[Iterable[str]],
+    collector: Optional[metrics.MetricsCollector] = None,
 ) -> None:
     """Stop before any data row is read when a target DBMS is not ready."""
-    report = _check_dbms_step(config_path, dbms_config_path, config, only)
+    report = _check_dbms_step(config_path, dbms_config_path, config, only, collector)
     if not report.ok:
         raise DbmsUnavailableError(not_ready_message(report))
 
@@ -306,6 +328,8 @@ def _journals() -> Tuple[List[RunJournal], List[RunJournal]]:
 
 def _running_message(journal: RunJournal) -> str:
     header = journal.header
+    if journal.is_rolling_back():
+        return f"Another rollback is running (run {header.run_id}, started {header.started_at})"
     return (
         f"Another import is running (run {header.run_id}, started {header.started_at}, "
         f"writing to {', '.join(header.dbms_order)})"
@@ -350,6 +374,26 @@ def _open_journal(
         ) from exc
 
 
+def _finish_journal(journal: RunJournal, collector: metrics.MetricsCollector, sizes: Dict) -> bool:
+    """Mark the journal of a successful write as done; True when it had to be removed instead.
+
+    A done marker that cannot be written (a full disk, most likely) must not leave a
+    successful import pending: the journal is deleted right away (unlinking needs no
+    space). When that fails too, the write counts as failed, so the caller rolls back.
+    """
+    try:
+        journal.mark_done()
+        return False
+    except OSError as exc:
+        sizes["journal_bytes"] = collector.journal_bytes = journal.size_bytes
+        if remove_journal(journal):
+            warn(f"The rollback journal could not be marked finished ({exc}); it was removed instead.")
+            return True
+        raise ImportExecutionError(
+            f"The rollback journal {journal.path} could not be finalized ({exc})"
+        ) from exc
+
+
 def run_import(
     config_path: str | Path,
     *,
@@ -365,6 +409,7 @@ def run_import(
     batch_size: Optional[int] = None,
     sink_factories: Optional[Dict[str, SinkFactory]] = None,
     rollback: bool = True,
+    schema_factories: Optional[Dict[str, SinkFactory]] = None,
 ) -> List[str]:
     """
     Check everything, then import, in three reads of the sources.
@@ -392,6 +437,12 @@ def run_import(
     when it fails or is interrupted (Ctrl+C) it is undone from the journal, and the
     error reports what was rolled back and what stays pending. A successful run deletes
     its journal. ``rollback=False`` writes no journal: a failure leaves partial data.
+
+    Before the journal, every existing PostgreSQL and Cassandra table the write will
+    touch is compared with the configuration (read-only); a difference stops the run
+    with ``TargetSchemaError``. The sinks for that check come from ``schema_factories``;
+    when it is None they are the default ones, unless ``sink_factories`` was given
+    (injected sinks skip the check unless the caller opts in).
     """
     config_path = Path(config_path)
     banner("Polyglot Import CSV", subtitle=f"mode: {'dry-run' if dry_run else 'import'}")
@@ -415,7 +466,7 @@ def run_import(
     validate_headers(config, headers, combined, dbms_names)
 
     if not dry_run:
-        _require_dbms(config_path, dbms_config_path, config, only)
+        _require_dbms(config_path, dbms_config_path, config, only, collector)
         _refuse_pending_journal(config_path)
 
     sizes = _resolve_sizes(config, config_path.parent, dbms_names, source_overrides,
@@ -459,6 +510,19 @@ def run_import(
         success("Finished dry-run — nothing was written")
         return lines
 
+    if schema_factories is None and sink_factories is None:
+        schema_factories = default_sink_factories()
+    if schema_factories is not None and any(d in plan.dbms_names for d in CHECKED_DBMS):
+        step("Check target schema")
+        diffs = check_target_schema(report.partitions, plan.config, schema_factories)
+        if diffs:
+            for line in format_differences(diffs):
+                error(line)
+            raise TargetSchemaError(
+                f"Target schema check failed: {sum(len(d.details) for d in diffs)} "
+                f"difference(s) in {len(diffs)} table(s); nothing was written."
+            )
+
     journal: Optional[RunJournal] = None
     if not rollback:
         warn("Rollback is off (--no-rollback): a failed write leaves partial data in the DBMS.")
@@ -480,7 +544,7 @@ def run_import(
         if journal is not None:
             # First thing after the write: a Ctrl+C from here on must not leave a
             # successful import pending, for --rollback to undo.
-            journal.mark_done()
+            journal_removed = _finish_journal(journal, collector, sizes)
     except (BusinessException, KeyboardInterrupt) as exc:
         if journal is None:
             raise
@@ -493,6 +557,11 @@ def run_import(
                 journal, factories, {d: plan.config[d] for d in plan.dbms_names},
                 collector=collector,
             )
+        except JournalCorruptError as corrupt:
+            # Never truncated: the journal stays pending, as the message says.
+            raise ImportExecutionError(
+                f"{reason}. " + corrupt_journal_message(corrupt, journal, journal_root(), 0, 0)
+            ) from corrupt
         finally:
             journal.release()  # the run ends here: what is left is pending, not running
         kept = f"kept in {journal.path}" if journal.path.exists() else "removed"
@@ -511,9 +580,12 @@ def run_import(
                     f"but the validation read counted {validated.get(partition, 0)}"
                 )
     if journal is not None:
-        sizes["journal_bytes"] = collector.journal_bytes = journal.size_bytes
-        if remove_journal(journal):
+        if journal_removed:
             kv("Rollback journal", f"{sizes['journal_bytes']} bytes, removed")
+        else:
+            sizes["journal_bytes"] = collector.journal_bytes = journal.size_bytes
+            if remove_journal(journal):
+                kv("Rollback journal", f"{sizes['journal_bytes']} bytes, removed")
     lines = _summary_lines(counts)
     _print_summary(lines, collector, benchmark, config_path, plan, sizes)
     success(f"Finished import — {len(lines)} partition(s) written")
@@ -558,37 +630,110 @@ def run_rollback(
 ) -> List[RollbackResult]:
     """Undo every interrupted import still in the journal folder (CLI --rollback).
 
-    While another import is running nothing is rolled back (``ImportExecutionError``):
-    its journal is not interrupted, and undoing others under it would mix their data.
-    Before touching any DBMS, every pending journal is checked against the connection
-    settings: each DBMS it wrote to must be configured and point to the server the run
-    recorded, otherwise ``ConfigError``. Journals are then undone newest first; a DBMS
-    that cannot be restored stays pending and ``ImportExecutionError`` says how to retry.
+    While another import or rollback is running nothing is rolled back
+    (``ImportExecutionError``): its journal is not interrupted, and undoing others under
+    it would mix their data. Every pending journal is locked first (an import or a second
+    ``--rollback`` then sees it as running) and released at the end. Before touching any
+    DBMS, every journal is checked against the connection settings (each DBMS it wrote to
+    must be configured and point to the server the run recorded, otherwise
+    ``ConfigError``) and read whole. Journals are then undone newest first; a DBMS that
+    cannot be restored stays pending and ``ImportExecutionError`` says how to retry. A
+    corrupt journal stops the command there: the newer ones are undone, it and the older
+    ones stay pending, and the message says to move its folder out of the journal folder.
     """
     config_path = Path(config_path)
     banner("Polyglot Import CSV", subtitle="mode: rollback")
     pending, running = _journals()
     if running:
+        if running[0].is_rolling_back():
+            raise ImportExecutionError(
+                f"{_running_message(running[0])}. Wait for it to finish. Nothing was rolled back."
+            )
         raise ImportExecutionError(
             f"{_running_message(running[0])}; its journal is not interrupted. Wait for it "
             "to finish, then run --rollback again. Nothing was rolled back."
         )
-    if not pending:
+    journals = _lock_journals(pending)
+    if not journals:
         note("Nothing to roll back")
         return []
+    try:
+        return _roll_back_locked(config_path, journals, dbms_config_path, sink_factories)
+    finally:
+        for journal in journals:
+            _unlock(journal)
 
+
+def _unlock(journal: RunJournal) -> None:
+    """Drop the rollback's hold: what was not deleted is pending again."""
+    try:
+        (journal.path / ROLLING_BACK).unlink(missing_ok=True)
+    except OSError:
+        pass  # only read while the journal is locked: a stale marker is harmless
+    journal.release()
+
+
+def _lock_journals(pending: List[RunJournal]) -> List[RunJournal]:
+    """Lock every pending journal (oldest first), each marked as being rolled back.
+
+    A journal that vanished meanwhile was finished by another ``--rollback``: skipped.
+    One that another process holds stops the command, with every lock taken released.
+    """
+    locked: List[RunJournal] = []
+    for journal in pending:
+        try:
+            if journal.try_lock():
+                locked.append(journal)
+                journal.mark_rolling_back()
+                continue
+            refusal = (f"{_running_message(journal)}. Wait for it to finish. "
+                       "Nothing was rolled back.") if journal.exists() else None
+        except OSError as exc:
+            refusal = (f"The rollback journal {journal.path} cannot be locked: {exc}. "
+                       "Nothing was rolled back.")
+        if refusal is not None:
+            for taken in locked:
+                _unlock(taken)
+            raise ImportExecutionError(refusal)
+    return locked
+
+
+def _roll_back_locked(
+    config_path: Path,
+    journals: List[RunJournal],
+    dbms_config_path: Optional[str | Path],
+    sink_factories: Optional[Dict[str, SinkFactory]],
+) -> List[RollbackResult]:
     step("Load config", str(config_path))
-    configs = [_check_targets(config_path, journal, dbms_config_path) for journal in pending]
+    configs = [_check_targets(config_path, journal, dbms_config_path) for journal in journals]
+    refs: List[list] = []
+    corrupt: Optional[Tuple[int, JournalCorruptError]] = None
+    for i, journal in enumerate(journals):
+        try:
+            refs.append(read_refs(journal))
+        except JournalCorruptError as exc:
+            refs.append([])
+            corrupt = (i, exc)  # oldest first: the last one kept is the newest corrupt
+    stop = corrupt[0] if corrupt else -1
     factories = sink_factories or default_sink_factories()
     results: List[RollbackResult] = []
-    for journal, config in reversed(list(zip(pending, configs))):
+    for i in range(len(journals) - 1, stop, -1):
+        journal = journals[i]
         step("Roll back", journal.header.run_id)
         results.append(
             rollback_run(
-                journal, factories, {d: config[d] for d in journal.header.dbms_order}
+                journal, factories, {d: configs[i][d] for d in journal.header.dbms_order},
+                refs=refs[i],
             )
         )
     failed = [r.summary(config_path) for r in results if not r.ok]
+    if corrupt:
+        index, exc = corrupt
+        message = corrupt_journal_message(
+            exc, journals[index], journal_root(),
+            newer_done=sum(r.ok for r in results), older_pending=index,
+        )
+        raise ImportExecutionError("\n".join([message, *failed])) from exc
     if failed:
         raise ImportExecutionError("\n".join(failed))
     success(f"Rolled back {len(results)} interrupted import(s)")

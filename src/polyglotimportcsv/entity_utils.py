@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, Iterator, List, Sequence, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 
 import pandas as pd
 
@@ -10,7 +10,7 @@ COLUMN_SPEC_KEYS = frozenset(
     {"is_key", "db_type", "csv_column", "schema_column"}
 )
 
-FLAT_DBMS = frozenset({"postgres", "redis", "cassandra", "neo4j"})
+FLAT_DBMS = frozenset({"postgres", "redis", "neo4j"})
 
 
 def is_column_spec(node: Any) -> bool:
@@ -20,6 +20,13 @@ def is_column_spec(node: Any) -> bool:
 
 def is_column_branch(node: Any) -> bool:
     return isinstance(node, dict) and not is_column_spec(node) and len(node) > 0
+
+
+def is_column_array(node: Any) -> bool:
+    """True when *node* is an array of subdocuments: a list holding one item template."""
+    return (
+        isinstance(node, list) and len(node) == 1 and isinstance(node[0], dict) and len(node[0]) > 0
+    )
 
 
 def target_field_name(field_key: str, spec: Dict[str, Any]) -> str:
@@ -54,13 +61,16 @@ def iter_column_tree(
     """
     Walk a recursive ``columns`` map.
 
-    Yields (nested_path_tuple, field_key, column_spec) for each leaf.
+    Yields (nested_path_tuple, field_key, column_spec) for each leaf. The leaves of an
+    array's item template carry the array's key in their path.
     """
     for field_key, node in (columns or {}).items():
         if is_column_spec(node):
             yield prefix, field_key, node
         elif is_column_branch(node):
             yield from iter_column_tree(node, prefix + (field_key,))
+        elif is_column_array(node):
+            yield from iter_column_tree(node[0], prefix + (field_key,))
 
 
 def iter_leaf_columns(
@@ -74,11 +84,19 @@ def iter_leaf_columns(
 
 
 def entity_has_nested_branches(entity_cfg: Dict[str, Any]) -> bool:
-    """True when ``columns`` contains nested objects (MongoDB subdocuments)."""
+    """True when ``columns`` contains nested objects or an array (MongoDB subdocuments)."""
     for node in (entity_cfg.get("columns") or {}).values():
-        if is_column_branch(node):
+        if is_column_branch(node) or is_column_array(node):
             return True
     return False
+
+
+def entity_array(entity_cfg: Dict[str, Any]) -> Optional[Tuple[str, Dict[str, Any]]]:
+    """``(field name, item template)`` of the entity's top-level array, or ``None``."""
+    for field_key, node in (entity_cfg.get("columns") or {}).items():
+        if is_column_array(node):
+            return field_key, node[0]
+    return None
 
 
 def primary_key_source_columns(

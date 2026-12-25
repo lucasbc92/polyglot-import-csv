@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import pandas as pd
 from neo4j import GraphDatabase
@@ -22,12 +22,18 @@ def _sanitize_label(label: str) -> str:
     return re.sub(r"[^A-Za-z0-9_]", "_", label)
 
 
-def _default_neo4j_driver(conn: Dict[str, Any]):
+def _default_neo4j_driver(conn: Dict[str, Any], timeout: Optional[float] = None):
+    """``timeout`` (seconds) bounds opening each connection."""
     uri = conn.get("uri", "bolt://127.0.0.1:7687")
     user = conn.get("user", "neo4j")
     password = conn.get("password", "password")
-    driver = GraphDatabase.driver(uri, auth=(user, password))
-    driver.verify_connectivity()
+    options: Dict[str, Any] = {} if timeout is None else {"connection_timeout": timeout}
+    driver = GraphDatabase.driver(uri, auth=(user, password), **options)
+    try:
+        driver.verify_connectivity()
+    except BaseException:
+        driver.close()
+        raise
     return driver
 
 
@@ -42,30 +48,39 @@ def props_from_row(row: pd.Series, ecfg: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
-def _merge_nodes_batched(session, plabel, key_name, props_list, advance, batch: int = 1000) -> int:
+def _key_map(names: Sequence[str], var: str) -> str:
+    """Cypher map matching every key property: ``{rua: row.k.rua, n: row.k.n}``."""
+    return "{" + ", ".join(f"{k}: {var}.{k}" for k in names) + "}"
+
+
+def _merge_nodes_batched(
+    session, plabel, key_names: Sequence[str], props_list, advance, batch: int = 1000
+) -> int:
     q = (f"UNWIND $batch AS row "
-         f"MERGE (n:{plabel} {{{key_name}: row.k}}) SET n = row.props")
+         f"MERGE (n:{plabel} {_key_map(key_names, 'row.k')}) SET n = row.props")
     merged = 0
     for i in range(0, len(props_list), batch):
         chunk = props_list[i : i + batch]
         # SET n = row.props replaces every property, so the key stays in the props.
-        payload = [{"k": p[key_name], "props": p} for p in chunk]
+        payload = [{"k": {k: p[k] for k in key_names}, "props": p} for p in chunk]
         session.execute_write(lambda tx, q=q, payload=payload: tx.run(q, batch=payload))
         merged += len(chunk)
         advance(len(chunk))
     return merged
 
 
-def _rel_rows_for_batch(dff, from_src, to_src, rel_cols, mk_names):
-    """Shape rows for UNWIND batching: (a_id, b_id, rest_props, mk_params).
+def _rel_rows_for_batch(dff, from_srcs, to_srcs, from_keys, to_keys, rel_cols, mk_names):
+    """Shape rows for UNWIND batching: (a, b, rest_props, mk_params).
 
-    A row with an empty endpoint (``is_empty_reference``) makes no edge and is left out.
+    ``a`` and ``b`` map each key property of an endpoint to its value, read from the
+    columns ``from_srcs`` / ``to_srcs``. A row with any empty endpoint part
+    (``is_empty_reference``) makes no edge and is left out.
     """
-    rows: List[Tuple[Any, Any, Dict[str, Any], Dict[str, Any]]] = []
+    rows: List[Tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any], Dict[str, Any]]] = []
     for row in iter_rows(dff):
-        a_id = cell_scalar(row[from_src] if from_src in row.index else None)
-        b_id = cell_scalar(row[to_src] if to_src in row.index else None)
-        if is_empty_reference(a_id) or is_empty_reference(b_id):
+        a = {k: cell_scalar(row[c] if c in row.index else None) for k, c in zip(from_keys, from_srcs)}
+        b = {k: cell_scalar(row[c] if c in row.index else None) for k, c in zip(to_keys, to_srcs)}
+        if any(is_empty_reference(v) for v in (*a.values(), *b.values())):
             continue
         rel_props: Dict[str, Any] = {}
         csv_columns = row.index
@@ -75,28 +90,28 @@ def _rel_rows_for_batch(dff, from_src, to_src, rel_cols, mk_names):
             rel_props[name] = cell_scalar(row[src] if src in row.index else None)
         mk_params = {k: rel_props[k] for k in mk_names}
         rest_props = {k: v for k, v in rel_props.items() if k not in mk_names}
-        rows.append((a_id, b_id, rest_props, mk_params))
+        rows.append((a, b, rest_props, mk_params))
     return rows
 
 
 def _merge_rels_batched(
-    session, from_label, from_key, to_label, to_key, rel_type, mk_names, rows, advance,
+    session, from_label, from_keys, to_label, to_keys, rel_type, mk_names, rows, advance,
     batch: int = 1000,
 ) -> int:
     mk_clause = ", ".join(f"{k}: row.mk.{k}" for k in mk_names)
     mk_block = f" {{{mk_clause}}}" if mk_clause else ""
     q = (
         f"UNWIND $batch AS row "
-        f"MATCH (a:{from_label} {{{from_key}: row.a_id}}), "
-        f"(b:{to_label} {{{to_key}: row.b_id}}) "
+        f"MATCH (a:{from_label} {_key_map(from_keys, 'row.a')}), "
+        f"(b:{to_label} {_key_map(to_keys, 'row.b')}) "
         f"MERGE (a)-[r:{rel_type}{mk_block}]->(b) SET r = row.props"
     )
     count = 0
     for i in range(0, len(rows), batch):
         chunk = rows[i : i + batch]
         payload = [
-            {"a_id": a_id, "b_id": b_id, "props": {**mk_params, **rest_props}, "mk": mk_params}
-            for a_id, b_id, rest_props, mk_params in chunk
+            {"a": a, "b": b, "props": {**mk_params, **rest_props}, "mk": mk_params}
+            for a, b, rest_props, mk_params in chunk
         ]
         session.execute_write(lambda tx, q=q, payload=payload: tx.run(q, batch=payload))
         count += len(chunk)

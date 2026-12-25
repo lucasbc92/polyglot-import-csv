@@ -1,0 +1,1693 @@
+{
+  "meta": {
+    "measured_at": "2026-12-24T22:05:23",
+    "commit": "2d8869c",
+    "python": "3.14.5",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "cpu_count": 8,
+    "total_ram_mb": 8072
+  },
+  "result": {
+    "cold_process": {
+      "samples": [
+        {
+          "import_module": 2.3929183000000194,
+          "total": 0.6362873000325635,
+          "dbms": {
+            "postgres": {
+              "state": "up",
+              "seconds": 0.1711240999866277
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 0.6359425000846386
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 0.5331938000163063
+            },
+            "redis": {
+              "state": "up",
+              "seconds": 0.37637040007393807
+            },
+            "neo4j": {
+              "state": "up",
+              "seconds": 0.08232470008078963
+            }
+          }
+        },
+        {
+          "import_module": 1.7470035000005737,
+          "total": 0.49114070006180555,
+          "dbms": {
+            "postgres": {
+              "state": "up",
+              "seconds": 0.13583719998132437
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 0.4908778000390157
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 0.38464900001417845
+            },
+            "redis": {
+              "state": "up",
+              "seconds": 0.2549653999740258
+            },
+            "neo4j": {
+              "state": "up",
+              "seconds": 0.08058369997888803
+            }
+          }
+        },
+        {
+          "import_module": 1.1159464999800548,
+          "total": 0.4090901000890881,
+          "dbms": {
+            "postgres": {
+              "state": "up",
+              "seconds": 0.0867504000198096
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 0.4088497000047937
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 0.3322267000330612
+            },
+            "redis": {
+              "state": "up",
+              "seconds": 0.21645780000835657
+            },
+            "neo4j": {
+              "state": "up",
+              "seconds": 0.043968599988147616
+            }
+          }
+        },
+        {
+          "import_module": 1.840404300019145,
+          "total": 0.8162165000103414,
+          "dbms": {
+            "postgres": {
+              "state": "up",
+              "seconds": 0.1530237999977544
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 0.8157692999811843
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 0.719609500025399
+            },
+            "redis": {
+              "state": "up",
+              "seconds": 0.3943491999525577
+            },
+            "neo4j": {
+              "state": "up",
+              "seconds": 0.14131109998561442
+            }
+          }
+        },
+        {
+          "import_module": 1.665475699934177,
+          "total": 0.4806935000233352,
+          "dbms": {
+            "postgres": {
+              "state": "up",
+              "seconds": 0.10985320003237575
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 0.48040190001484007
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 0.3839896999998018
+            },
+            "redis": {
+              "state": "up",
+              "seconds": 0.23931840003933758
+            },
+            "neo4j": {
+              "state": "up",
+              "seconds": 0.06044649996329099
+            }
+          }
+        }
+      ],
+      "import_module": {
+        "median": 1.7470035000005737,
+        "min": 1.1159464999800548,
+        "max": 2.3929183000000194,
+        "n": 5
+      },
+      "total": {
+        "median": 0.49114070006180555,
+        "min": 0.4090901000890881,
+        "max": 0.8162165000103414,
+        "n": 5
+      },
+      "per_dbms": {
+        "postgres": {
+          "median": 0.13583719998132437,
+          "min": 0.0867504000198096,
+          "max": 0.1711240999866277,
+          "n": 5
+        },
+        "mongodb": {
+          "median": 0.4908778000390157,
+          "min": 0.4088497000047937,
+          "max": 0.8157692999811843,
+          "n": 5
+        },
+        "cassandra": {
+          "median": 0.38464900001417845,
+          "min": 0.3322267000330612,
+          "max": 0.719609500025399,
+          "n": 5
+        },
+        "redis": {
+          "median": 0.2549653999740258,
+          "min": 0.21645780000835657,
+          "max": 0.3943491999525577,
+          "n": 5
+        },
+        "neo4j": {
+          "median": 0.08058369997888803,
+          "min": 0.043968599988147616,
+          "max": 0.14131109998561442,
+          "n": 5
+        }
+      },
+      "states": {
+        "postgres": [
+          "up"
+        ],
+        "mongodb": [
+          "up"
+        ],
+        "cassandra": [
+          "up"
+        ],
+        "redis": [
+          "up"
+        ],
+        "neo4j": [
+          "up"
+        ]
+      }
+    },
+    "tcp_only": {
+      "samples": [
+        {
+          "total": 0.011684999917633832,
+          "dbms": {
+            "postgres": {
+              "state": "up",
+              "seconds": 0.01039780001156032
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 0.010771800065413117
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 0.010786600061692297
+            },
+            "redis": {
+              "state": "up",
+              "seconds": 0.01139060000423342
+            },
+            "neo4j": {
+              "state": "up",
+              "seconds": 0.011433199979364872
+            }
+          }
+        },
+        {
+          "total": 0.006955399992875755,
+          "dbms": {
+            "postgres": {
+              "state": "up",
+              "seconds": 0.005891900043934584
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 0.0061864000745117664
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 0.006205300102010369
+            },
+            "redis": {
+              "state": "up",
+              "seconds": 0.006728300009854138
+            },
+            "neo4j": {
+              "state": "up",
+              "seconds": 0.006766400067135692
+            }
+          }
+        },
+        {
+          "total": 0.0075827999971807,
+          "dbms": {
+            "postgres": {
+              "state": "up",
+              "seconds": 0.00621669995598495
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 0.00654119998216629
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 0.006555399973876774
+            },
+            "redis": {
+              "state": "up",
+              "seconds": 0.00725110003259033
+            },
+            "neo4j": {
+              "state": "up",
+              "seconds": 0.0074050999246537685
+            }
+          }
+        },
+        {
+          "total": 0.007455699960701168,
+          "dbms": {
+            "postgres": {
+              "state": "up",
+              "seconds": 0.006102500017732382
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 0.0064246999099850655
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 0.006442399928346276
+            },
+            "redis": {
+              "state": "up",
+              "seconds": 0.007253599935211241
+            },
+            "neo4j": {
+              "state": "up",
+              "seconds": 0.007202400011010468
+            }
+          }
+        },
+        {
+          "total": 0.009054700029082596,
+          "dbms": {
+            "postgres": {
+              "state": "up",
+              "seconds": 0.007633000030182302
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 0.007930799969471991
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 0.007945099961943924
+            },
+            "redis": {
+              "state": "up",
+              "seconds": 0.008844899944961071
+            },
+            "neo4j": {
+              "state": "up",
+              "seconds": 0.008890000055544078
+            }
+          }
+        },
+        {
+          "total": 0.008366899914108217,
+          "dbms": {
+            "postgres": {
+              "state": "up",
+              "seconds": 0.005786699941381812
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 0.005943399970419705
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 0.00595439993776381
+            },
+            "redis": {
+              "state": "up",
+              "seconds": 0.008160099969245493
+            },
+            "neo4j": {
+              "state": "up",
+              "seconds": 0.008193399989977479
+            }
+          }
+        },
+        {
+          "total": 0.01165890006814152,
+          "dbms": {
+            "postgres": {
+              "state": "up",
+              "seconds": 0.01070439990144223
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 0.011029499932192266
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 0.011044599930755794
+            },
+            "redis": {
+              "state": "up",
+              "seconds": 0.011434099986217916
+            },
+            "neo4j": {
+              "state": "up",
+              "seconds": 0.011468499898910522
+            }
+          }
+        },
+        {
+          "total": 0.009069699910469353,
+          "dbms": {
+            "postgres": {
+              "state": "up",
+              "seconds": 0.00802999990992248
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 0.008273199899122119
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 0.008284299983642995
+            },
+            "redis": {
+              "state": "up",
+              "seconds": 0.008828099933452904
+            },
+            "neo4j": {
+              "state": "up",
+              "seconds": 0.008881799993105233
+            }
+          }
+        },
+        {
+          "total": 0.007309800013899803,
+          "dbms": {
+            "postgres": {
+              "state": "up",
+              "seconds": 0.0062790000811219215
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 0.006681700004264712
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 0.006697500008158386
+            },
+            "redis": {
+              "state": "up",
+              "seconds": 0.007120200083591044
+            },
+            "neo4j": {
+              "state": "up",
+              "seconds": 0.007163900067098439
+            }
+          }
+        },
+        {
+          "total": 0.007178100058808923,
+          "dbms": {
+            "postgres": {
+              "state": "up",
+              "seconds": 0.006263599963858724
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 0.00655459996778518
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 0.006567699951119721
+            },
+            "redis": {
+              "state": "up",
+              "seconds": 0.0070569999516010284
+            },
+            "neo4j": {
+              "state": "up",
+              "seconds": 0.0070321999955922365
+            }
+          }
+        },
+        {
+          "total": 0.006979200057685375,
+          "dbms": {
+            "postgres": {
+              "state": "up",
+              "seconds": 0.006309799966402352
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 0.006502999924123287
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 0.00651320000179112
+            },
+            "redis": {
+              "state": "up",
+              "seconds": 0.006798399961553514
+            },
+            "neo4j": {
+              "state": "up",
+              "seconds": 0.006841099937446415
+            }
+          }
+        },
+        {
+          "total": 0.008201199932955205,
+          "dbms": {
+            "postgres": {
+              "state": "up",
+              "seconds": 0.007027799962088466
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 0.0072755999863147736
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 0.007290699984878302
+            },
+            "redis": {
+              "state": "up",
+              "seconds": 0.007944699958898127
+            },
+            "neo4j": {
+              "state": "up",
+              "seconds": 0.007993599982000887
+            }
+          }
+        },
+        {
+          "total": 0.007585100014694035,
+          "dbms": {
+            "postgres": {
+              "state": "up",
+              "seconds": 0.0066093000350520015
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 0.006962800049223006
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 0.006976200034841895
+            },
+            "redis": {
+              "state": "up",
+              "seconds": 0.007390100043267012
+            },
+            "neo4j": {
+              "state": "up",
+              "seconds": 0.007431600010022521
+            }
+          }
+        },
+        {
+          "total": 0.006995900068432093,
+          "dbms": {
+            "postgres": {
+              "state": "up",
+              "seconds": 0.00564350001513958
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 0.005923100048676133
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 0.005935100023634732
+            },
+            "redis": {
+              "state": "up",
+              "seconds": 0.006664399988949299
+            },
+            "neo4j": {
+              "state": "up",
+              "seconds": 0.006706000072881579
+            }
+          }
+        },
+        {
+          "total": 0.008120000013150275,
+          "dbms": {
+            "postgres": {
+              "state": "up",
+              "seconds": 0.007038700045086443
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 0.007366999983787537
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 0.007382899988442659
+            },
+            "redis": {
+              "state": "up",
+              "seconds": 0.007855199975892901
+            },
+            "neo4j": {
+              "state": "up",
+              "seconds": 0.007895800052210689
+            }
+          }
+        },
+        {
+          "total": 0.0085638000164181,
+          "dbms": {
+            "postgres": {
+              "state": "up",
+              "seconds": 0.007101599941961467
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 0.007506800000555813
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 0.007522300002165139
+            },
+            "redis": {
+              "state": "up",
+              "seconds": 0.00832499994430691
+            },
+            "neo4j": {
+              "state": "up",
+              "seconds": 0.008374399971216917
+            }
+          }
+        },
+        {
+          "total": 0.01697609992697835,
+          "dbms": {
+            "postgres": {
+              "state": "up",
+              "seconds": 0.016235899995081127
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 0.016497000004164875
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 0.01650819997303188
+            },
+            "redis": {
+              "state": "up",
+              "seconds": 0.01679079991299659
+            },
+            "neo4j": {
+              "state": "up",
+              "seconds": 0.016835599904879928
+            }
+          }
+        },
+        {
+          "total": 0.007716300082392991,
+          "dbms": {
+            "postgres": {
+              "state": "up",
+              "seconds": 0.006534100044518709
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 0.00682140002027154
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 0.006833599996753037
+            },
+            "redis": {
+              "state": "up",
+              "seconds": 0.007451600045897067
+            },
+            "neo4j": {
+              "state": "up",
+              "seconds": 0.007508500013500452
+            }
+          }
+        },
+        {
+          "total": 0.007204800029285252,
+          "dbms": {
+            "postgres": {
+              "state": "up",
+              "seconds": 0.006059399922378361
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 0.006358399987220764
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 0.006371399969793856
+            },
+            "redis": {
+              "state": "up",
+              "seconds": 0.006896400009281933
+            },
+            "neo4j": {
+              "state": "up",
+              "seconds": 0.006960100028663874
+            }
+          }
+        },
+        {
+          "total": 0.007357400027103722,
+          "dbms": {
+            "postgres": {
+              "state": "up",
+              "seconds": 0.005849499953910708
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 0.006214100052602589
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 0.006227900041267276
+            },
+            "redis": {
+              "state": "up",
+              "seconds": 0.007072299951687455
+            },
+            "neo4j": {
+              "state": "up",
+              "seconds": 0.007152399979531765
+            }
+          }
+        }
+      ],
+      "total": {
+        "median": 0.007650700048543513,
+        "min": 0.006955399992875755,
+        "max": 0.01697609992697835,
+        "n": 20
+      },
+      "per_dbms": {
+        "postgres": {
+          "median": 0.0064219500054605305,
+          "min": 0.00564350001513958,
+          "max": 0.016235899995081127,
+          "n": 20
+        },
+        "mongodb": {
+          "median": 0.006751550012268126,
+          "min": 0.005923100048676133,
+          "max": 0.016497000004164875,
+          "n": 20
+        },
+        "cassandra": {
+          "median": 0.006765550002455711,
+          "min": 0.005935100023634732,
+          "max": 0.01650819997303188,
+          "n": 20
+        },
+        "redis": {
+          "median": 0.007420850044582039,
+          "min": 0.006664399988949299,
+          "max": 0.01679079991299659,
+          "n": 20
+        },
+        "neo4j": {
+          "median": 0.0074700500117614865,
+          "min": 0.006706000072881579,
+          "max": 0.016835599904879928,
+          "n": 20
+        }
+      },
+      "states": {
+        "postgres": [
+          "up"
+        ],
+        "mongodb": [
+          "up"
+        ],
+        "cassandra": [
+          "up"
+        ],
+        "redis": [
+          "up"
+        ],
+        "neo4j": [
+          "up"
+        ]
+      }
+    },
+    "tcp_login": {
+      "samples": [
+        {
+          "total": 0.09779320005327463,
+          "dbms": {
+            "postgres": {
+              "state": "up",
+              "seconds": 0.048600600101053715
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 0.038286900031380355
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 0.09747180005069822
+            },
+            "redis": {
+              "state": "up",
+              "seconds": 0.03765040007419884
+            },
+            "neo4j": {
+              "state": "up",
+              "seconds": 0.03800000005867332
+            }
+          }
+        },
+        {
+          "total": 0.1033620999660343,
+          "dbms": {
+            "postgres": {
+              "state": "up",
+              "seconds": 0.04225189995486289
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 0.039177199942059815
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 0.10300179990008473
+            },
+            "redis": {
+              "state": "up",
+              "seconds": 0.04203139990568161
+            },
+            "neo4j": {
+              "state": "up",
+              "seconds": 0.034807799966074526
+            }
+          }
+        },
+        {
+          "total": 0.2800514999544248,
+          "dbms": {
+            "postgres": {
+              "state": "up",
+              "seconds": 0.043694799998775125
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 0.03928339993581176
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 0.27980949997436255
+            },
+            "redis": {
+              "state": "up",
+              "seconds": 0.04344199993647635
+            },
+            "neo4j": {
+              "state": "up",
+              "seconds": 0.03699900000356138
+            }
+          }
+        },
+        {
+          "total": 0.10992960003204644,
+          "dbms": {
+            "postgres": {
+              "state": "up",
+              "seconds": 0.05443840008229017
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 0.04583100008312613
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 0.10965680005028844
+            },
+            "redis": {
+              "state": "up",
+              "seconds": 0.052863200078718364
+            },
+            "neo4j": {
+              "state": "up",
+              "seconds": 0.04808750003576279
+            }
+          }
+        },
+        {
+          "total": 0.07712799997534603,
+          "dbms": {
+            "postgres": {
+              "state": "up",
+              "seconds": 0.03535600006580353
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 0.026926200021989644
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 0.07691399997565895
+            },
+            "redis": {
+              "state": "up",
+              "seconds": 0.029902199981734157
+            },
+            "neo4j": {
+              "state": "up",
+              "seconds": 0.03159759996924549
+            }
+          }
+        },
+        {
+          "total": 0.10659510002005845,
+          "dbms": {
+            "postgres": {
+              "state": "up",
+              "seconds": 0.05601379997096956
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 0.047112900065258145
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 0.10642169998027384
+            },
+            "redis": {
+              "state": "up",
+              "seconds": 0.05169960006605834
+            },
+            "neo4j": {
+              "state": "up",
+              "seconds": 0.04934220004361123
+            }
+          }
+        },
+        {
+          "total": 0.08583389990963042,
+          "dbms": {
+            "postgres": {
+              "state": "up",
+              "seconds": 0.04320650000590831
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 0.03084999998100102
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 0.08553519996348768
+            },
+            "redis": {
+              "state": "up",
+              "seconds": 0.03366600000299513
+            },
+            "neo4j": {
+              "state": "up",
+              "seconds": 0.033739699982106686
+            }
+          }
+        },
+        {
+          "total": 0.12068250006996095,
+          "dbms": {
+            "postgres": {
+              "state": "up",
+              "seconds": 0.038285400019958615
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 0.032572500058449805
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 0.12046580004971474
+            },
+            "redis": {
+              "state": "up",
+              "seconds": 0.0379450999898836
+            },
+            "neo4j": {
+              "state": "up",
+              "seconds": 0.04108940006699413
+            }
+          }
+        },
+        {
+          "total": 0.123190600075759,
+          "dbms": {
+            "postgres": {
+              "state": "up",
+              "seconds": 0.08078580000437796
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 0.05376600008457899
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 0.12292370002251118
+            },
+            "redis": {
+              "state": "up",
+              "seconds": 0.0544464000267908
+            },
+            "neo4j": {
+              "state": "up",
+              "seconds": 0.052188900066539645
+            }
+          }
+        },
+        {
+          "total": 0.13962960010394454,
+          "dbms": {
+            "postgres": {
+              "state": "up",
+              "seconds": 0.07475350005552173
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 0.06679750001057982
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 0.13933360006194562
+            },
+            "redis": {
+              "state": "up",
+              "seconds": 0.0664425001014024
+            },
+            "neo4j": {
+              "state": "up",
+              "seconds": 0.06842580006923527
+            }
+          }
+        },
+        {
+          "total": 0.11078730004373938,
+          "dbms": {
+            "postgres": {
+              "state": "up",
+              "seconds": 0.049621300073340535
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 0.04375650000292808
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 0.11052990006282926
+            },
+            "redis": {
+              "state": "up",
+              "seconds": 0.04712880006991327
+            },
+            "neo4j": {
+              "state": "up",
+              "seconds": 0.04173799999989569
+            }
+          }
+        },
+        {
+          "total": 0.12085860001388937,
+          "dbms": {
+            "postgres": {
+              "state": "up",
+              "seconds": 0.04988249996677041
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 0.04274129995610565
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 0.12054449995048344
+            },
+            "redis": {
+              "state": "up",
+              "seconds": 0.0449564999435097
+            },
+            "neo4j": {
+              "state": "up",
+              "seconds": 0.04675189999397844
+            }
+          }
+        },
+        {
+          "total": 0.13401150004938245,
+          "dbms": {
+            "postgres": {
+              "state": "up",
+              "seconds": 0.05559290002565831
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 0.05307110003195703
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 0.1336625999538228
+            },
+            "redis": {
+              "state": "up",
+              "seconds": 0.05651579995173961
+            },
+            "neo4j": {
+              "state": "up",
+              "seconds": 0.05110439995769411
+            }
+          }
+        },
+        {
+          "total": 0.12147290003485978,
+          "dbms": {
+            "postgres": {
+              "state": "up",
+              "seconds": 0.050958900013938546
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 0.050883600022643805
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 0.12104300002101809
+            },
+            "redis": {
+              "state": "up",
+              "seconds": 0.05704450001940131
+            },
+            "neo4j": {
+              "state": "up",
+              "seconds": 0.039409999968484044
+            }
+          }
+        },
+        {
+          "total": 0.1136807999573648,
+          "dbms": {
+            "postgres": {
+              "state": "up",
+              "seconds": 0.05528030009008944
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 0.04881510010454804
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 0.11333449999801815
+            },
+            "redis": {
+              "state": "up",
+              "seconds": 0.05520530010107905
+            },
+            "neo4j": {
+              "state": "up",
+              "seconds": 0.04349090007599443
+            }
+          }
+        },
+        {
+          "total": 0.1344571999507025,
+          "dbms": {
+            "postgres": {
+              "state": "up",
+              "seconds": 0.04720150004141033
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 0.03837209998164326
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 0.13399060000665486
+            },
+            "redis": {
+              "state": "up",
+              "seconds": 0.04314009996596724
+            },
+            "neo4j": {
+              "state": "up",
+              "seconds": 0.04503879998810589
+            }
+          }
+        },
+        {
+          "total": 0.12961669999640435,
+          "dbms": {
+            "postgres": {
+              "state": "up",
+              "seconds": 0.07028630003333092
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 0.06415260001085699
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 0.12917169998399913
+            },
+            "redis": {
+              "state": "up",
+              "seconds": 0.06496280001010746
+            },
+            "neo4j": {
+              "state": "up",
+              "seconds": 0.06294600002001971
+            }
+          }
+        },
+        {
+          "total": 0.10925939993467182,
+          "dbms": {
+            "postgres": {
+              "state": "up",
+              "seconds": 0.04973569989670068
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 0.04588229989167303
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 0.10896289988886565
+            },
+            "redis": {
+              "state": "up",
+              "seconds": 0.05057409999426454
+            },
+            "neo4j": {
+              "state": "up",
+              "seconds": 0.04599289991892874
+            }
+          }
+        },
+        {
+          "total": 0.14512439991813153,
+          "dbms": {
+            "postgres": {
+              "state": "up",
+              "seconds": 0.06254730001091957
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 0.05251850001513958
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 0.1446911001112312
+            },
+            "redis": {
+              "state": "up",
+              "seconds": 0.053473700070753694
+            },
+            "neo4j": {
+              "state": "up",
+              "seconds": 0.04594460001681
+            }
+          }
+        },
+        {
+          "total": 0.1280894000083208,
+          "dbms": {
+            "postgres": {
+              "state": "up",
+              "seconds": 0.04874170001130551
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 0.04187210008967668
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 0.12778700003400445
+            },
+            "redis": {
+              "state": "up",
+              "seconds": 0.043249200098216534
+            },
+            "neo4j": {
+              "state": "up",
+              "seconds": 0.04115850001107901
+            }
+          }
+        }
+      ],
+      "total": {
+        "median": 0.12077055004192516,
+        "min": 0.07712799997534603,
+        "max": 0.2800514999544248,
+        "n": 20
+      },
+      "per_dbms": {
+        "postgres": {
+          "median": 0.049809099931735545,
+          "min": 0.03535600006580353,
+          "max": 0.08078580000437796,
+          "n": 20
+        },
+        "mongodb": {
+          "median": 0.0447937500430271,
+          "min": 0.026926200021989644,
+          "max": 0.06679750001057982,
+          "n": 20
+        },
+        "cassandra": {
+          "median": 0.12050515000009909,
+          "min": 0.07691399997565895,
+          "max": 0.27980949997436255,
+          "n": 20
+        },
+        "redis": {
+          "median": 0.048851450032088906,
+          "min": 0.029902199981734157,
+          "max": 0.0664425001014024,
+          "n": 20
+        },
+        "neo4j": {
+          "median": 0.04426485003205016,
+          "min": 0.03159759996924549,
+          "max": 0.06842580006923527,
+          "n": 20
+        }
+      },
+      "states": {
+        "postgres": [
+          "up"
+        ],
+        "mongodb": [
+          "up"
+        ],
+        "cassandra": [
+          "up"
+        ],
+        "redis": [
+          "up"
+        ],
+        "neo4j": [
+          "up"
+        ]
+      }
+    },
+    "redis_down": {
+      "samples": [
+        {
+          "total": 2.1339576999889687,
+          "dbms": {
+            "postgres": {
+              "state": "up",
+              "seconds": 2.057805599994026
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 2.05256240000017
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 2.133565800031647
+            },
+            "redis": {
+              "state": "down",
+              "seconds": 2.0123080000048503
+            },
+            "neo4j": {
+              "state": "up",
+              "seconds": 2.046254700049758
+            }
+          }
+        },
+        {
+          "total": 2.088656199979596,
+          "dbms": {
+            "postgres": {
+              "state": "up",
+              "seconds": 2.0451561000663787
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 2.039219900034368
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 2.088276299997233
+            },
+            "redis": {
+              "state": "down",
+              "seconds": 2.0211370000615716
+            },
+            "neo4j": {
+              "state": "up",
+              "seconds": 2.0383705000858754
+            }
+          }
+        },
+        {
+          "total": 2.1095577999949455,
+          "dbms": {
+            "postgres": {
+              "state": "up",
+              "seconds": 2.057359400088899
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 2.044173700036481
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 2.1092608000617474
+            },
+            "redis": {
+              "state": "down",
+              "seconds": 2.0209275000961497
+            },
+            "neo4j": {
+              "state": "up",
+              "seconds": 2.041469100047834
+            }
+          }
+        },
+        {
+          "total": 2.0718088999856263,
+          "dbms": {
+            "postgres": {
+              "state": "up",
+              "seconds": 2.039932699990459
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 2.0320865000830963
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 2.0715368000091985
+            },
+            "redis": {
+              "state": "down",
+              "seconds": 2.0154010000405833
+            },
+            "neo4j": {
+              "state": "up",
+              "seconds": 2.033129299990833
+            }
+          }
+        },
+        {
+          "total": 2.2412028000690043,
+          "dbms": {
+            "postgres": {
+              "state": "up",
+              "seconds": 2.1058478999184445
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 2.092236900003627
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 2.240214899997227
+            },
+            "redis": {
+              "state": "down",
+              "seconds": 2.0187080999603495
+            },
+            "neo4j": {
+              "state": "up",
+              "seconds": 2.1054594999877736
+            }
+          }
+        }
+      ],
+      "total": {
+        "median": 2.1095577999949455,
+        "min": 2.0718088999856263,
+        "max": 2.2412028000690043,
+        "n": 5
+      },
+      "per_dbms": {
+        "postgres": {
+          "median": 2.057359400088899,
+          "min": 2.039932699990459,
+          "max": 2.1058478999184445,
+          "n": 5
+        },
+        "mongodb": {
+          "median": 2.044173700036481,
+          "min": 2.0320865000830963,
+          "max": 2.092236900003627,
+          "n": 5
+        },
+        "cassandra": {
+          "median": 2.1092608000617474,
+          "min": 2.0715368000091985,
+          "max": 2.240214899997227,
+          "n": 5
+        },
+        "redis": {
+          "median": 2.0187080999603495,
+          "min": 2.0123080000048503,
+          "max": 2.0211370000615716,
+          "n": 5
+        },
+        "neo4j": {
+          "median": 2.041469100047834,
+          "min": 2.033129299990833,
+          "max": 2.1054594999877736,
+          "n": 5
+        }
+      },
+      "states": {
+        "postgres": [
+          "up"
+        ],
+        "mongodb": [
+          "up"
+        ],
+        "cassandra": [
+          "up"
+        ],
+        "redis": [
+          "down"
+        ],
+        "neo4j": [
+          "up"
+        ]
+      }
+    },
+    "wrong_password": {
+      "samples": [
+        {
+          "total": 0.10561710002366453,
+          "dbms": {
+            "postgres": {
+              "state": "refused",
+              "seconds": 0.04493139998521656
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 0.04795040003955364
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 0.10526920005213469
+            },
+            "redis": {
+              "state": "up",
+              "seconds": 0.04979229997843504
+            },
+            "neo4j": {
+              "state": "refused",
+              "seconds": 0.047065700055100024
+            }
+          }
+        },
+        {
+          "total": 0.10771290003322065,
+          "dbms": {
+            "postgres": {
+              "state": "refused",
+              "seconds": 0.040527099976316094
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 0.04274770000483841
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 0.10730779997538775
+            },
+            "redis": {
+              "state": "up",
+              "seconds": 0.04793340002652258
+            },
+            "neo4j": {
+              "state": "refused",
+              "seconds": 0.027725100051611662
+            }
+          }
+        },
+        {
+          "total": 0.10137599997688085,
+          "dbms": {
+            "postgres": {
+              "state": "refused",
+              "seconds": 0.0343836999963969
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 0.03531539998948574
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 0.10076699999626726
+            },
+            "redis": {
+              "state": "up",
+              "seconds": 0.03900590003468096
+            },
+            "neo4j": {
+              "state": "refused",
+              "seconds": 0.03466490004211664
+            }
+          }
+        },
+        {
+          "total": 0.10885090008378029,
+          "dbms": {
+            "postgres": {
+              "state": "refused",
+              "seconds": 0.03971699997782707
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 0.038387799984775484
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 0.10842880001291633
+            },
+            "redis": {
+              "state": "up",
+              "seconds": 0.041564300074242055
+            },
+            "neo4j": {
+              "state": "refused",
+              "seconds": 0.03638409997802228
+            }
+          }
+        },
+        {
+          "total": 0.11342609999701381,
+          "dbms": {
+            "postgres": {
+              "state": "refused",
+              "seconds": 0.03904629999306053
+            },
+            "mongodb": {
+              "state": "up",
+              "seconds": 0.04490600002463907
+            },
+            "cassandra": {
+              "state": "up",
+              "seconds": 0.11291030002757907
+            },
+            "redis": {
+              "state": "up",
+              "seconds": 0.039458599989302456
+            },
+            "neo4j": {
+              "state": "refused",
+              "seconds": 0.029873899999074638
+            }
+          }
+        }
+      ],
+      "total": {
+        "median": 0.10771290003322065,
+        "min": 0.10137599997688085,
+        "max": 0.11342609999701381,
+        "n": 5
+      },
+      "per_dbms": {
+        "postgres": {
+          "median": 0.03971699997782707,
+          "min": 0.0343836999963969,
+          "max": 0.04493139998521656,
+          "n": 5
+        },
+        "mongodb": {
+          "median": 0.04274770000483841,
+          "min": 0.03531539998948574,
+          "max": 0.04795040003955364,
+          "n": 5
+        },
+        "cassandra": {
+          "median": 0.10730779997538775,
+          "min": 0.10076699999626726,
+          "max": 0.11291030002757907,
+          "n": 5
+        },
+        "redis": {
+          "median": 0.041564300074242055,
+          "min": 0.03900590003468096,
+          "max": 0.04979229997843504,
+          "n": 5
+        },
+        "neo4j": {
+          "median": 0.03466490004211664,
+          "min": 0.027725100051611662,
+          "max": 0.047065700055100024,
+          "n": 5
+        }
+      },
+      "states": {
+        "postgres": [
+          "refused"
+        ],
+        "mongodb": [
+          "up"
+        ],
+        "cassandra": [
+          "up"
+        ],
+        "redis": [
+          "up"
+        ],
+        "neo4j": [
+          "refused"
+        ]
+      }
+    }
+  }
+}

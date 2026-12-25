@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from polyglotimportcsv.business_exception import ImportExecutionError, JournalCorruptError
 from polyglotimportcsv.dbms_sink import SinkFactory
 from polyglotimportcsv.metrics import MetricsCollector
 from polyglotimportcsv.reporting import note, warn
@@ -65,14 +66,43 @@ def remove_journal(journal: RunJournal) -> bool:
     return True
 
 
+def corrupt_journal_message(
+    exc: JournalCorruptError, journal: RunJournal, root: Path, newer_done: int, older_pending: int
+) -> str:
+    """What to tell the user when ``journal`` cannot be rolled back because it is corrupt."""
+    counts = ""
+    if newer_done:
+        counts += f"; {newer_done} newer run(s) were rolled back"
+    if older_pending:
+        counts += f"; {older_pending} older run(s) still pending"
+    return (
+        f"{exc}, so run {journal.header.run_id} cannot be rolled back{counts}. To go on without "
+        f"it, move that folder ({journal.path}) out of {root}: imports work again, and its "
+        "before-images stay in the moved folder for inspection."
+    )
+
+
+def read_refs(journal: RunJournal) -> List[EntryRef]:
+    """``journal.refs()``; a file that cannot be read is a business error naming it.
+
+    ``JournalCorruptError`` passes through as it is.
+    """
+    try:
+        return journal.refs()
+    except OSError as exc:
+        raise ImportExecutionError(
+            f"The rollback journal {journal.path} cannot be read: {exc}"
+        ) from exc
+
+
 # The entry kinds that record a change to undo.
 _UNDOABLE = frozenset({"StructureCreated", "StructureDropped", "BatchImage"})
 
 
-def _group_refs(journal: RunJournal) -> Dict[str, Dict[str, List[EntryRef]]]:
+def _group_refs(refs: List[EntryRef]) -> Dict[str, Dict[str, List[EntryRef]]]:
     """dbms -> entry kind -> refs, in journal order; keys follow the DbmsStarted order."""
     groups: Dict[str, Dict[str, List[EntryRef]]] = {}
-    for ref in journal.refs():
+    for ref in refs:
         if ref.kind == "DbmsStarted":
             groups.setdefault(ref.dbms, {})
         if ref.dbms in groups:
@@ -119,8 +149,10 @@ def rollback_run(
     dbms_cfgs: Dict[str, Dict[str, Any]],
     *,
     collector: Optional[MetricsCollector] = None,
+    refs: Optional[List[EntryRef]] = None,
 ) -> RollbackResult:
-    groups = _group_refs(journal)
+    """Undo ``journal``; ``refs`` are its records when the caller already read them."""
+    groups = _group_refs(read_refs(journal) if refs is None else refs)
     done = {dbms for dbms, k in groups.items() if "DbmsRolledBack" in k}
     result = RollbackResult()
     total_start = time.perf_counter()

@@ -5,16 +5,16 @@ snapshots compare with ``==``; ``clean_all(cfg)`` empties those targets. ``cfg``
 the DBMS connection settings (a ``dbms_config`` dict) that point at the test targets:
 the PostgreSQL schema, the MongoDB database, the Cassandra keyspace and the Redis db
 it names. Neo4j Community has a single database, so there the targets are the
-``User`` and ``Product`` labels, the ``PURCHASED`` edges and the ``pic_*``
-constraints, wherever ``cfg`` points: cleaning deletes them.
+``LABELS`` labels, the ``EDGES`` edges and the ``pic_*`` constraints, wherever
+``cfg`` points: cleaning deletes them.
 """
 
 from __future__ import annotations
 
 from typing import Any, Dict, List
 
-LABELS = ("User", "Product")
-EDGE = "PURCHASED"
+LABELS = ("User", "Product", "Pessoa", "Endereco")
+EDGES = ("PURCHASED", "MORA_EM")
 
 
 def _sorted(items) -> List[Any]:
@@ -130,7 +130,9 @@ def _cassandra_dump(cfg) -> Dict[str, Any]:
                        for r in session.execute(f'SELECT * FROM "{keyspace}"."{t}"'))
             for t in tables
         }
-        return {"keyspace": True, "tables": rows}
+        types = sorted(r.type_name for r in session.execute(
+            "SELECT type_name FROM system_schema.types WHERE keyspace_name = %s", (keyspace,)))
+        return {"keyspace": True, "tables": rows, "types": types}
     finally:
         cluster.shutdown()
 
@@ -193,12 +195,15 @@ def _neo4j_dump(cfg) -> Dict[str, Any]:
                     f"MATCH (n:{label}) RETURN properties(n) AS p"))
                 for label in LABELS
             }
-            edges = _sorted(
-                (sorted(r["a"].items()), sorted(r["b"].items()), sorted(r["p"].items()))
-                for r in s.run(
-                    f"MATCH (a)-[r:{EDGE}]->(b) "
-                    "RETURN properties(a) AS a, properties(b) AS b, properties(r) AS p")
-            )
+            edges = {
+                edge: _sorted(
+                    (sorted(r["a"].items()), sorted(r["b"].items()), sorted(r["p"].items()))
+                    for r in s.run(
+                        f"MATCH (a)-[r:{edge}]->(b) "
+                        "RETURN properties(a) AS a, properties(b) AS b, properties(r) AS p")
+                )
+                for edge in EDGES
+            }
             constraints = sorted(
                 r["name"] for r in s.run("SHOW CONSTRAINTS YIELD name RETURN name")
                 if r["name"].startswith("pic_")
@@ -212,7 +217,8 @@ def _neo4j_clean(cfg) -> None:
     driver, database = _neo4j(cfg)
     try:
         with driver.session(database=database) as s:
-            s.run(f"MATCH ()-[r:{EDGE}]->() DELETE r").consume()
+            for edge in EDGES:
+                s.run(f"MATCH ()-[r:{edge}]->() DELETE r").consume()
             for label in LABELS:
                 s.run(f"MATCH (n:{label}) DETACH DELETE n").consume()
             names = [r["name"] for r in s.run("SHOW CONSTRAINTS YIELD name RETURN name")]

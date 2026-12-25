@@ -9,6 +9,12 @@ the driver accepts is therefore never rejected here, and one it rejects never
 passes (spec §5.1). PostgreSQL follows libpq's rules for ``host``; Redis and
 Cassandra read ``host``/``hosts`` and ``port`` as their importers do.
 
+A DBMS is ready when it accepts our login: after the TCP probe, ``login`` connects
+with the import's own connection helpers and runs a trivial statement. A DBMS
+whose port accepts connections but whose server does not complete a login is
+``starting`` (Docker Desktop's port proxy accepts connections before the container's
+server answers); one that rejects the credentials or the database is ``refused``.
+
 Nothing here prints: the runner presents the report.
 """
 
@@ -17,7 +23,8 @@ from __future__ import annotations
 import os
 import socket
 import sys
-from concurrent.futures import ThreadPoolExecutor
+import time
+from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
@@ -25,6 +32,8 @@ from urllib.parse import urlparse
 
 from neo4j import Address, GraphDatabase
 from pymongo import MongoClient, uri_parser
+
+from polyglotimportcsv.business_exception import ImportExecutionError
 
 #: A TCP address ``(host, port)`` or the path of a Unix-domain socket. A port
 #: may be a service name ("http"): the driver hands it to getaddrinfo as is,
@@ -38,10 +47,14 @@ _PG_DEFAULT_SOCKET_DIRS = ("/var/run/postgresql", "/tmp")
 UP = "up"
 DOWN = "down"
 INVALID = "invalid"
+STARTING = "starting"  # TCP accepts, the server does not complete a login
+REFUSED = "refused"  # credentials or database rejected
 
 #: Seconds each probe waits. On Windows a refused connection to 127.0.0.1
 #: takes about 2 s (TCP retries the SYN), which is why probes run in parallel.
 PROBE_TIMEOUT = 2.0
+#: Seconds each login may take (the drivers' own connect timeouts).
+LOGIN_TIMEOUT = 5.0
 
 
 class InvalidConnectionError(ValueError):
@@ -52,17 +65,20 @@ class InvalidConnectionError(ValueError):
 class DbmsStatus:
     dbms: str
     endpoints: Tuple[Endpoint, ...]
-    state: str  # UP, DOWN or INVALID
-    error: str = ""  # the driver's message when INVALID
+    state: str  # UP, DOWN, INVALID, STARTING or REFUSED
+    error: str = ""  # the driver's message when INVALID, STARTING or REFUSED
+    seconds: float = 0.0  # wall time of its TCP probe and login
 
 
 @dataclass(frozen=True)
 class DbmsCheckReport:
     statuses: Tuple[DbmsStatus, ...]
-    #: One line per INVALID DBMS: what to fix, and in which file.
+    #: One line per INVALID DBMS, then one per REFUSED: what to fix, and in which file.
     fixes: Tuple[str, ...]
     #: How to start each DOWN DBMS; compose services grouped per file.
     starts: Tuple[str, ...]
+    #: One line per STARTING DBMS: wait for it.
+    waits: Tuple[str, ...]
     #: True when a start hint is a plain command (net start, systemctl...),
     #: which usually needs an administrator terminal or sudo.
     service_commands: bool
@@ -195,6 +211,133 @@ def probe(endpoint: Endpoint, timeout: float = PROBE_TIMEOUT) -> bool:
         return False
 
 
+def login(dbms: str, entry: Dict[str, Any], timeout: float = LOGIN_TIMEOUT) -> None:
+    """Log in to ``dbms`` as the import does, run a trivial statement, close everything.
+
+    Raises whatever the connection helper or the driver raises. The helpers are
+    imported here: the Cassandra driver takes a while to load.
+    """
+    conn = (entry or {}).get("connection") or {}
+    if dbms == "postgres":
+        from polyglotimportcsv.importers.postgres_importer import _connect
+
+        connection = _connect(conn, timeout=timeout)
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT 1")
+        finally:
+            connection.close()
+    elif dbms == "mongodb":
+        from polyglotimportcsv.sinks.mongo_sink import _connect as mongo_connect
+
+        mongo_connect(conn, timeout=timeout).close()  # it pings, after authenticating
+    elif dbms == "redis":
+        from polyglotimportcsv.importers.redis_importer import _default_redis_client
+
+        client = _default_redis_client(conn, timeout=timeout)
+        try:
+            client.ping()  # authenticates and selects "db" first
+        finally:
+            client.close()
+    elif dbms == "cassandra":
+        from polyglotimportcsv.importers.cassandra_importer import _default_cassandra_session
+
+        cluster, _session = _default_cassandra_session(conn)  # its own 5 s connect timeout
+        cluster.shutdown()
+    elif dbms == "neo4j":
+        from polyglotimportcsv.importers.neo4j_importer import _default_neo4j_driver
+
+        driver = _default_neo4j_driver(conn, timeout=timeout)
+        try:
+            with driver.session(database=conn.get("database") or None) as session:
+                session.run("RETURN 1").consume()
+        finally:
+            driver.close()
+    else:
+        raise ValueError("unknown DBMS: {0}".format(dbms))
+
+
+_PG_REFUSED_CODES = ("28P01", "28000", "3D000")
+#: psycopg2 gives no SQLSTATE for errors while connecting: libpq's text says it, in
+#: the server's language. English and Portuguese (a native install with a Brazilian
+#: locale); ASCII fragments only, since accented text may arrive mis-decoded.
+_PG_REFUSED_TEXT = (
+    "password authentication failed", "pg_hba.conf", "does not exist",
+    "senha falhou", " existe",
+)
+
+
+def classify_login_error(dbms: str, exc: BaseException) -> str:
+    """REFUSED, STARTING or INVALID for a login that failed after TCP accepted.
+
+    REFUSED: the server rejected the credentials or the database. INVALID: the
+    tool's own helper refused the setting before any network exchange (waiting
+    would never fix it). Anything else (timeouts, resets, a server still booting)
+    is STARTING.
+    """
+    if isinstance(exc, ImportExecutionError):
+        cause = exc.__cause__
+        # The Cassandra helper wraps only its driver failing to load and invalid
+        # settings; its connection errors arrive unwrapped.
+        if cause is None or isinstance(cause, ImportError) or dbms == "cassandra":
+            return INVALID
+        return classify_login_error(dbms, cause)
+    text = str(exc)
+    if dbms == "postgres":
+        import psycopg2
+
+        if isinstance(exc, psycopg2.Error):
+            code = getattr(exc, "pgcode", None)
+            if code in _PG_REFUSED_CODES:
+                return REFUSED
+            if code is None and any(part in text for part in _PG_REFUSED_TEXT):
+                return REFUSED
+    elif dbms == "mongodb":
+        from pymongo.errors import ConfigurationError, OperationFailure
+
+        if isinstance(exc, OperationFailure) and (
+                exc.code == 18 or "Authentication failed" in text):
+            return REFUSED
+        if isinstance(exc, ConfigurationError):
+            return INVALID
+    elif dbms == "redis":
+        from redis.exceptions import (
+            AuthenticationError,
+            AuthenticationWrongNumberOfArgsError,
+            ResponseError,
+        )
+
+        if isinstance(exc, (AuthenticationError, AuthenticationWrongNumberOfArgsError)):
+            return REFUSED
+        if isinstance(exc, ResponseError) and "DB index" in text:
+            return REFUSED
+    elif dbms == "cassandra":
+        errors = getattr(exc, "errors", None)
+        if type(exc).__name__ == "NoHostAvailable" and isinstance(errors, dict):
+            from cassandra import AuthenticationFailed
+
+            if any(isinstance(e, AuthenticationFailed) for e in errors.values()):
+                return REFUSED
+    elif dbms == "neo4j":
+        from neo4j.exceptions import AuthError, ClientError
+
+        if isinstance(exc, AuthError):
+            return REFUSED
+        if isinstance(exc, ClientError) and any(
+                part in (exc.code or "") for part in ("Security", "DatabaseNotFound")):
+            return REFUSED
+    return STARTING
+
+
+def _login_state(dbms: str, entry: Dict[str, Any], login_fn: Callable[..., None],
+                 timeout: float) -> Tuple[str, str]:
+    try:
+        login_fn(dbms, entry, timeout)
+    except Exception as exc:
+        return classify_login_error(dbms, exc), str(exc) or type(exc).__name__
+    return UP, ""
+
+
 def start_hints(
     down: Sequence[str], dbms_cfg: Dict[str, Any], dbms_config_path: Path
 ) -> List[str]:
@@ -226,9 +369,14 @@ def check_dbms(
     dbms_cfg: Dict[str, Any],
     dbms_config_path: Path,
     probe_fn: Optional[Callable[[Endpoint], bool]] = None,
+    login_fn: Optional[Callable[[str, Dict[str, Any], float], None]] = None,
+    login_timeout: float = LOGIN_TIMEOUT,
 ) -> DbmsCheckReport:
-    """Probe every endpoint of ``targets`` in parallel and say what to do next."""
+    """Probe every endpoint of ``targets`` in parallel, log in to each DBMS that
+    answers (also in parallel), and say what to do next."""
     probe_fn = probe_fn or probe  # looked up per call, so tests can patch probe
+    login_fn = login_fn or login  # and login
+    start = time.perf_counter()
     resolved: Dict[str, Tuple[Endpoint, ...]] = {}
     errors: Dict[str, str] = {}
     for dbms in targets:
@@ -240,11 +388,32 @@ def check_dbms(
     pairs = [(dbms, endpoint) for dbms, found in resolved.items() for endpoint in found]
     with ThreadPoolExecutor(max_workers=max(1, len(pairs))) as pool:
         answers = list(pool.map(lambda pair: probe_fn(pair[1]), pairs))
-    answering = {dbms for (dbms, _), answered in zip(pairs, answers) if answered}
+    answering = [dbms for dbms in resolved
+                 if any(answered for (d, _), answered in zip(pairs, answers) if d == dbms)]
+    tcp_seconds = time.perf_counter() - start
+
+    logins: Dict[str, Tuple[str, str, float]] = {}
+    if answering:
+        def timed(dbms: str) -> Tuple[str, str, float]:
+            state, error = _login_state(dbms, dbms_cfg.get(dbms) or {}, login_fn, login_timeout)
+            return state, error, time.perf_counter() - start
+
+        # Not a with-block: a login that hangs is left to finish on its own thread.
+        pool = ThreadPoolExecutor(max_workers=len(answering))
+        futures = {dbms: pool.submit(timed, dbms) for dbms in answering}
+        wait(futures.values(), timeout=login_timeout + 2)
+        pool.shutdown(wait=False)
+        for dbms, future in futures.items():
+            if future.done():
+                logins[dbms] = future.result()
+            else:
+                logins[dbms] = (STARTING, "no answer within {0:g} s".format(login_timeout),
+                                time.perf_counter() - start)
 
     statuses = tuple(
         DbmsStatus(dbms, (), INVALID, errors[dbms]) if dbms in errors
-        else DbmsStatus(dbms, resolved[dbms], UP if dbms in answering else DOWN)
+        else DbmsStatus(dbms, resolved[dbms], *logins[dbms]) if dbms in logins
+        else DbmsStatus(dbms, resolved[dbms], DOWN, seconds=tcp_seconds)
         for dbms in targets
     )
     down = [status.dbms for status in statuses if status.state == DOWN]
@@ -252,12 +421,23 @@ def check_dbms(
         '{0}: invalid connection ({1}). Fix "connection" for it in {2}'.format(
             status.dbms, status.error, dbms_config_path.name)
         for status in statuses if status.state == INVALID
+    ) + tuple(
+        '{0}: login refused ({1}). Fix "connection" for it in {2}'.format(
+            status.dbms, status.error, dbms_config_path.name)
+        for status in statuses if status.state == REFUSED
+    )
+    waits = tuple(
+        "{0}: accepts connections but is not ready yet ({1}). Wait for it to finish "
+        "starting, then run again. If it stays like this, check that the port belongs "
+        "to {0}.".format(status.dbms, status.error)
+        for status in statuses if status.state == STARTING
     )
     service_commands = any(
         "command" in ((dbms_cfg.get(dbms) or {}).get("start") or {}) for dbms in down
     )
     return DbmsCheckReport(
-        statuses, fixes, tuple(start_hints(down, dbms_cfg, dbms_config_path)), service_commands
+        statuses, fixes, tuple(start_hints(down, dbms_cfg, dbms_config_path)), waits,
+        service_commands,
     )
 
 

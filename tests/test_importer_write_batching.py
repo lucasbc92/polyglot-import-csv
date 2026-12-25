@@ -133,7 +133,7 @@ def test_neo4j_merge_nodes_batched_uses_unwind():
     rec = {"tx_run": []}
     props_list = [{"user_id": f"u{i}"} for i in range(2500)]
     merged = ni._merge_nodes_batched(
-        _FakeNeoSession(rec), "User", "user_id", props_list, lambda n: None
+        _FakeNeoSession(rec), "User", ["user_id"], props_list, lambda n: None
     )
     assert merged == 2500
     # Nodes written in UNWIND batches inside execute_write, not one run() per row.
@@ -141,6 +141,7 @@ def test_neo4j_merge_nodes_batched_uses_unwind():
     assert sum(len(p["batch"]) for p in node_batches) == 2500
     assert len(node_batches) == 3          # ceil(2500/1000)
     assert len(rec["tx_run"]) == 3
+    assert "MERGE (n:User {user_id: row.k.user_id})" in rec["tx_run"][0][0]
 
 
 # ---------- Neo4j relationships ----------
@@ -161,10 +162,11 @@ def test_neo4j_merge_rels_batched_uses_unwind():
         "rating": [i % 5 for i in range(total)],
     })
     rel_cols = {"order_number": {"is_key": True}, "rating": {}}
-    rows = ni._rel_rows_for_batch(df, "user_id", "product_id", rel_cols, ["order_number"])
+    rows = ni._rel_rows_for_batch(df, ["user_id"], ["product_id"], ["user_id"], ["product_id"],
+                                 rel_cols, ["order_number"])
     rec = {"tx_run": []}
     count = ni._merge_rels_batched(
-        _FakeNeoSession(rec), "User", "user_id", "Product", "product_id",
+        _FakeNeoSession(rec), "User", ["user_id"], "Product", ["product_id"],
         "PURCHASED", ["order_number"], rows, lambda n: None,
     )
     rel_batches = [
@@ -178,7 +180,8 @@ def test_neo4j_merge_rels_batched_uses_unwind():
     q0, p0 = rel_batches[0]
     assert "row.mk.order_number" in q0                  # merge-key mapped into nested row.mk
     sample = p0["batch"][0]
-    assert set(sample.keys()) == {"a_id", "b_id", "props", "mk"}
+    assert set(sample.keys()) == {"a", "b", "props", "mk"}
+    assert "MATCH (a:User {user_id: row.a.user_id}), (b:Product {product_id: row.b.product_id})" in q0
     assert set(sample["mk"].keys()) == {"order_number"}
     assert "SET r = row.props" in q0 and "+=" not in q0
     assert sample["props"] == {"order_number": "o1", "rating": 1}   # SET r replaces: keys included

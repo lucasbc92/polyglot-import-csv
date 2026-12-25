@@ -13,7 +13,7 @@ colunas que cada ação preenche. Este arquivo é a entrada do modo combinado; n
 multifonte, os mesmos dados vêm em quatro arquivos, um por origem (\texttt{ecommerce\_stock.csv}, \texttt{ecommerce\_purchase.csv},
 \texttt{ecommerce\_select\_product.csv} e \texttt{ecommerce\_add\_to\_cart.csv}).
 
-\begin{table}[H]
+\begin{table}[htbp]
   \caption{Grupos de colunas do \texttt{ecommerce\_join.csv} preenchidos por ação.}
   \label{tab:csv-colunas-acao}
   \centering
@@ -52,7 +52,7 @@ demais dados de endereço. Nas tabelas deste apêndice, os usuários são referi
 nome (\texttt{user}$N$), tanto na coluna \texttt{user\_id} quanto em
 \texttt{traded\_with}.
 
-\begin{table}[H]
+\begin{table}[htbp]
   \caption{Usuários do \texttt{ecommerce\_join.csv} e seus dados de identificação e endereço.}
   \label{tab:csv-usuarios}
   \centering
@@ -91,7 +91,7 @@ uma, \texttt{last\_restock\_date} repete o instante do próprio evento
 (\texttt{timestamp}). As Tabelas~\ref{tab:csv-stock-completa}
 e~\ref{tab:csv-stock-completa-b} apresentam os valores.
 
-\begin{table}[H]
+\begin{table}[htbp]
   \caption{Linhas \texttt{action == stock} do \texttt{ecommerce\_join.csv}, todas as colunas preenchidas (linhas 1 a 4).}
   \label{tab:csv-stock-completa}
   \centering
@@ -128,7 +128,7 @@ e~\ref{tab:csv-stock-completa-b} apresentam os valores.
   {\footnotesize Fonte: Elaborado pelo autor (2026), a partir de \texttt{data/ecommerce/ecommerce\_join.csv}.}
 \end{table}
 
-\begin{table}[H]
+\begin{table}[htbp]
   \caption{Linhas \texttt{action == stock} do \texttt{ecommerce\_join.csv}, todas as colunas preenchidas (linhas 5 a 8).}
   \label{tab:csv-stock-completa-b}
   \centering
@@ -175,7 +175,7 @@ e as colunas \texttt{trader\_*} trazem o endereço do vendedor. As
 Tabelas~\ref{tab:csv-purchase-completa} e~\ref{tab:csv-purchase-completa-b} apresentam
 os valores.
 
-\begin{table}[H]
+\begin{table}[htbp]
   \caption{Linhas \texttt{action == purchase} do \texttt{ecommerce\_join.csv}, todas as colunas preenchidas (linhas 1 a 4).}
   \label{tab:csv-purchase-completa}
   \centering
@@ -225,7 +225,7 @@ os valores.
   {\footnotesize Fonte: Elaborado pelo autor (2026), a partir de \texttt{data/ecommerce/ecommerce\_join.csv}.}
 \end{table}
 
-\begin{table}[H]
+\begin{table}[htbp]
   \caption{Linhas \texttt{action == purchase} do \texttt{ecommerce\_join.csv}, todas as colunas preenchidas (linhas 5 a 8).}
   \label{tab:csv-purchase-completa-b}
   \centering
@@ -283,7 +283,7 @@ usuário e o grupo de seleção (7 das 39 colunas): o produto visualizado
 (\texttt{suggested\_product\_count}). As Tabelas~\ref{tab:csv-select-completa}
 e~\ref{tab:csv-select-completa-b} apresentam os valores.
 
-\begin{table}[H]
+\begin{table}[htbp]
   \caption{Linhas \texttt{action == select\_product} do \texttt{ecommerce\_join.csv}, todas as colunas preenchidas (linhas 1 a 4).}
   \label{tab:csv-select-completa}
   \centering
@@ -306,7 +306,7 @@ e~\ref{tab:csv-select-completa-b} apresentam os valores.
   {\footnotesize Fonte: Elaborado pelo autor (2026), a partir de \texttt{data/ecommerce/ecommerce\_join.csv}.}
 \end{table}
 
-\begin{table}[H]
+\begin{table}[htbp]
   \caption{Linhas \texttt{action == select\_product} do \texttt{ecommerce\_join.csv}, todas as colunas preenchidas (linhas 5 a 8).}
   \label{tab:csv-select-completa-b}
   \centering
@@ -337,7 +337,7 @@ o grupo de carrinho (8 das 39 colunas). O identificador do carrinho
 \texttt{user:$\langle$user\_id$\rangle$:cart}. As Tabelas~\ref{tab:csv-cart-completa}
 e~\ref{tab:csv-cart-completa-b} apresentam os valores.
 
-\begin{table}[H]
+\begin{table}[htbp]
   \caption{Linhas \texttt{action == add\_to\_cart} do \texttt{ecommerce\_join.csv}, todas as colunas preenchidas (linhas 1 a 4).}
   \label{tab:csv-cart-completa}
   \centering
@@ -361,7 +361,7 @@ e~\ref{tab:csv-cart-completa-b} apresentam os valores.
   {\footnotesize Fonte: Elaborado pelo autor (2026), a partir de \texttt{data/ecommerce/ecommerce\_join.csv}.}
 \end{table}
 
-\begin{table}[H]
+\begin{table}[htbp]
   \caption{Linhas \texttt{action == add\_to\_cart} do \texttt{ecommerce\_join.csv}, todas as colunas preenchidas (linhas 5 a 8).}
   \label{tab:csv-cart-completa-b}
   \centering

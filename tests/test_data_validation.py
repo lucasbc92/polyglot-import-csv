@@ -166,6 +166,16 @@ def test_empty_key_is_an_error_for_postgres_mongodb_redis_neo4j(tmp_path):
     assert all(g.examples[0].line == 3 and g.examples[0].column == "id" for g in report.groups())
 
 
+def test_redis_composite_key_reports_the_empty_part(tmp_path):
+    _write_csv(tmp_path / "ad.csv", ["rua", "n", "v"], [("X", "1", "a"), ("Y", "", "b")])
+    config = {"sources": {"ad": "ad.csv"}, "redis": {"entities": {"ad": {
+        "source": "ad", "columns": {"rua": {"is_key": True}, "n": {"is_key": True}, "v": {}}}}}}
+    report, _ = _validate(tmp_path, config, dbms_names=["redis"])
+    group = _only_group(report)
+    assert (group.rule, group.where, group.count) == ("empty_key", "redis · ad", 1)
+    assert (group.examples[0].line, group.examples[0].column) == (3, "n")
+
+
 def test_mongodb_empty_key_is_a_data_problem(tmp_path):
     _write_csv(tmp_path / "ev.csv", ["id", "name"], [("a", "x"), ("", "y")])
     config = _events_config({"id": {"is_key": True}, "name": {}}, dbms="mongodb")
@@ -377,6 +387,60 @@ def test_dangling_neo4j_endpoint_is_an_error(tmp_path):
         ("purchase.csv", 3, "product_id", 99), ("purchase.csv", 5, "product_id", 99),
     ]
     assert counts.written["neo4j"][":PURCHASED"] == 3  # the real sink's count: both ends set
+
+
+def _folha_config():
+    return {
+        "sources": {"pessoas": "pessoas.csv", "enderecos": "enderecos.csv"},
+        "neo4j": {
+            "entities": {
+                "Pessoa": {"source": "pessoas", "columns": {"cpf": {"is_key": True}}},
+                "Endereco": {"source": "enderecos", "columns": {
+                    "rua": {"is_key": True}, "n": {"is_key": True}, "cidade": {"is_key": True}}},
+            },
+            "relationships": {"MORA_EM": {"from": "Pessoa", "to": "Endereco", "type": "MORA_EM"}},
+        },
+    }
+
+
+def test_composite_neo4j_endpoint_checks(tmp_path):
+    _write_csv(tmp_path / "enderecos.csv", ["rua", "n", "cidade"], [("X", 10, "F"), ("Y", 2, "F")])
+    _write_csv(tmp_path / "pessoas.csv", ["cpf", "rua", "n", "cidade"], [
+        ("111", "X", 10, "F"), ("222", "X", 10, "F"), ("333", "Z", 1, "F"), ("444", "Y", 2, ""),
+    ])
+    report, counts = _validate(tmp_path, _folha_config())
+    group = _only_group(report)
+    assert (group.rule, group.where, group.count) == ("dangling_reference", "neo4j · MORA_EM", 1)
+    assert [(e.line, e.column, e.value) for e in group.examples] == [(4, "rua, n, cidade", ("Z", 1, "F"))]
+    assert counts.written["neo4j"][":MORA_EM"] == 3  # the empty cidade makes no edge
+
+
+def test_endpoint_check_reads_columns_not_cells(tmp_path):
+    # Review finding: a per-cell ``edges.at`` loop made this check ~25x slower than the
+    # column-wise loop it replaced, on single keys too. 50k edges took ~0.2 s column-wise
+    # and ~5 s cell by cell on the 8 GB reference host; the bound sits far from both.
+    import time
+
+    import pandas as pd
+
+    from polyglotimportcsv.data_validation import Neo4jCheckingSink
+
+    _write_graph(tmp_path, [("u1", 1, "o1", 1)])
+    config = _graph_config()
+    plan = plan_import(config, tmp_path, dbms_names=["neo4j"])
+    sink = Neo4jCheckingSink("neo4j", plan, ValidationReport())
+    n = 50_000
+    sink._node_keys["User"] = {(f"u{i}",) for i in range(n)}
+    sink._node_keys["Product"] = {(i,) for i in range(n)}
+    cast = pd.DataFrame({"user_id": [f"u{i}" for i in range(n)], "product_id": list(range(n)),
+                         "order_number": [f"o{i}" for i in range(n)], "quantity": [1] * n})
+    bindings = plan.bindings["neo4j"]
+    start = time.perf_counter()
+    sink.inspect_relationship_rows("purchase", "PURCHASED", config["neo4j"]["relationships"]["PURCHASED"],
+                                   bindings["User"], bindings["Product"], cast)
+    elapsed = time.perf_counter() - start
+    assert sink.report.ok()
+    assert elapsed < 1.5, f"endpoint check took {elapsed:.2f} s for {n} edges"
 
 
 def test_an_empty_text_endpoint_is_not_an_error(tmp_path):
@@ -660,3 +724,28 @@ def test_validation_peak_does_not_scale_with_rows(tmp_path):
     gc.collect()
     large = _validation_peak(tmp_path / "large", 40_000)
     assert large < 1.5 * small, f"peak {small} -> {large} ({large / small:.2f}x)"
+
+
+def test_a_bad_value_inside_a_cassandra_group_is_an_error(tmp_path):
+    big = [str(i) for i in range(5)] + [str(2**64)]
+    _write_csv(tmp_path / "ev.csv", ["user_id", "rua", "n"],
+               [(f"u{i}", f"R{i}", v) for i, v in enumerate(big)])
+    config = _events_config({"user_id": {}, "endereco": {"rua": {}, "n": {}}},
+                            dbms="cassandra", cassandra_partition=["user_id"])
+    report, _ = _validate(tmp_path, config)
+    group = _only_group(report)
+    assert (group.rule, group.where) == ("db_type", "cassandra · events")
+    assert "'n'" in group.detail and "bigint" in group.detail
+    assert [(e.line, e.column, e.value, e.reason) for e in group.examples] == [
+        (7, "n", str(2**64), "out of bigint range")]
+
+
+
+def test_validation_records_each_partition_binding(tmp_path):
+    region = ["1" if i % 2 else "2" for i in range(10)]
+    _write_csv(tmp_path / "ev.csv", ["id", "region"], list(zip(range(10), region)))
+    config = _events_config({"id": {"is_key": True}, "region": {}},
+                            filters=[{"column": "region", "operator": "each"}])
+    report, _ = _validate(tmp_path, config)
+    assert set(report.partitions["postgres"]) == {"events_1", "events_2"}
+    assert all(b.entity == "events" for b in report.partitions["postgres"].values())

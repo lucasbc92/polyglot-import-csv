@@ -1,0 +1,2762 @@
+{
+  "metadata": {
+    "timestamp": "2026-12-06T05:32:05",
+    "python": "3.14.5",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "config": "data\\ecommerce",
+    "source_rows": {},
+    "git_commit": "257f9d2a808db7f86d81549cfe5800afb5431449",
+    "seed": 42,
+    "sizes": [
+      1024,
+      16384,
+      32768,
+      65536,
+      131072,
+      262144
+    ],
+    "modes": [
+      "multi",
+      "combined"
+    ],
+    "trace_memory": false,
+    "repetitions": 3,
+    "chunk_sizes": "auto",
+    "batch_sizes": [
+      2048
+    ],
+    "scenarios": [
+      "initial",
+      "repeated"
+    ],
+    "rollback": [
+      true,
+      false
+    ],
+    "failure": null,
+    "auto_chunks": {
+      "1024/multi": {
+        "chunk_mb": 16,
+        "reason": "auto: largest source read whole (0.7 MB) (raised to the 16 MB minimum); 917 MB free",
+        "free_memory_mb": 916.921875
+      },
+      "1024/combined": {
+        "chunk_mb": 16,
+        "reason": "auto: largest source read whole (2.1 MB) (raised to the 16 MB minimum); 917 MB free",
+        "free_memory_mb": 916.921875
+      },
+      "16384/multi": {
+        "chunk_mb": 16,
+        "reason": "auto: largest source read whole (11.9 MB) (raised to the 16 MB minimum); 917 MB free",
+        "free_memory_mb": 916.921875
+      },
+      "16384/combined": {
+        "chunk_mb": 35,
+        "reason": "auto: largest source read whole (35.0 MB); 917 MB free",
+        "free_memory_mb": 916.921875
+      },
+      "32768/multi": {
+        "chunk_mb": 24,
+        "reason": "auto: largest source read whole (23.9 MB); 917 MB free",
+        "free_memory_mb": 916.921875
+      },
+      "32768/combined": {
+        "chunk_mb": 71,
+        "reason": "auto: largest source read whole (70.2 MB); 917 MB free",
+        "free_memory_mb": 916.921875
+      },
+      "65536/multi": {
+        "chunk_mb": 48,
+        "reason": "auto: largest source read whole (47.9 MB); 917 MB free",
+        "free_memory_mb": 916.921875
+      },
+      "65536/combined": {
+        "chunk_mb": 141,
+        "reason": "auto: largest source read whole (140.6 MB); 917 MB free",
+        "free_memory_mb": 916.921875
+      },
+      "131072/multi": {
+        "chunk_mb": 97,
+        "reason": "auto: largest source read whole (96.1 MB); 917 MB free",
+        "free_memory_mb": 916.921875
+      },
+      "131072/combined": {
+        "chunk_mb": 115,
+        "reason": "auto: limited by free memory; 917 MB free",
+        "free_memory_mb": 916.921875
+      },
+      "262144/multi": {
+        "chunk_mb": 62,
+        "reason": "auto: limited by free memory; 917 MB free",
+        "free_memory_mb": 916.921875
+      },
+      "262144/combined": {
+        "chunk_mb": 36,
+        "reason": "auto: limited by free memory; 917 MB free",
+        "free_memory_mb": 916.921875
+      }
+    }
+  },
+  "complete": false,
+  "runs": [
+    {
+      "size": 1024,
+      "mode": "multi",
+      "chunk_mb": 16,
+      "batch_lines": 2048,
+      "free_memory_mb": 910.05859375,
+      "repetition": 0,
+      "scenario": "initial",
+      "rollback": true,
+      "failure": null,
+      "journal_bytes": 24182,
+      "peak_memory_mb": null,
+      "records": [
+        {
+          "dbms": "(sources)",
+          "entity": "*",
+          "phase": "infer",
+          "rows": 1024,
+          "seconds": 0.8011936000111746,
+          "rows_per_second": 1278.0930850991795
+        },
+        {
+          "dbms": "(all)",
+          "entity": "*",
+          "phase": "validate",
+          "rows": 1024,
+          "seconds": 0.7150072999938857,
+          "rows_per_second": 1432.1532101962548
+        },
+        {
+          "dbms": "postgres",
+          "entity": "*",
+          "phase": "write",
+          "rows": 754,
+          "seconds": 0.36827739998989273,
+          "rows_per_second": 2047.3697273324221
+        },
+        {
+          "dbms": "postgres",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 636,
+          "seconds": 0.08459449996007606,
+          "rows_per_second": 7518.219273122448
+        },
+        {
+          "dbms": "mongodb",
+          "entity": "*",
+          "phase": "write",
+          "rows": 516,
+          "seconds": 0.4597148000029847,
+          "rows_per_second": 1122.435040152394
+        },
+        {
+          "dbms": "mongodb",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 516,
+          "seconds": 0.08620390000578482,
+          "rows_per_second": 5985.808066286713
+        },
+        {
+          "dbms": "cassandra",
+          "entity": "*",
+          "phase": "write",
+          "rows": 1024,
+          "seconds": 2.0469090999977197,
+          "rows_per_second": 500.26647495051964
+        },
+        {
+          "dbms": "cassandra",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 0,
+          "seconds": 0.00562270000227727,
+          "rows_per_second": 0.0
+        },
+        {
+          "dbms": "redis",
+          "entity": "*",
+          "phase": "write",
+          "rows": 508,
+          "seconds": 0.2026837000012165,
+          "rows_per_second": 2506.3682969915735
+        },
+        {
+          "dbms": "redis",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 22,
+          "seconds": 0.051529500022297725,
+          "rows_per_second": 426.9399080231753
+        },
+        {
+          "dbms": "neo4j",
+          "entity": "*",
+          "phase": "write",
+          "rows": 913,
+          "seconds": 4.00238370000443,
+          "rows_per_second": 228.11406112786977
+        },
+        {
+          "dbms": "neo4j",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 527,
+          "seconds": 1.5793072000378743,
+          "rows_per_second": 333.69062079078833
+        }
+      ]
+    },
+    {
+      "size": 1024,
+      "mode": "multi",
+      "chunk_mb": 16,
+      "batch_lines": 2048,
+      "free_memory_mb": 626.44921875,
+      "repetition": 0,
+      "scenario": "initial",
+      "rollback": false,
+      "failure": null,
+      "journal_bytes": 0,
+      "peak_memory_mb": null,
+      "records": [
+        {
+          "dbms": "(sources)",
+          "entity": "*",
+          "phase": "infer",
+          "rows": 1024,
+          "seconds": 0.720978199999081,
+          "rows_per_second": 1420.2925969208297
+        },
+        {
+          "dbms": "(all)",
+          "entity": "*",
+          "phase": "validate",
+          "rows": 1024,
+          "seconds": 1.305020500003593,
+          "rows_per_second": 784.6620033916561
+        },
+        {
+          "dbms": "postgres",
+          "entity": "*",
+          "phase": "write",
+          "rows": 754,
+          "seconds": 0.4658445999957621,
+          "rows_per_second": 1618.5655044769421
+        },
+        {
+          "dbms": "mongodb",
+          "entity": "*",
+          "phase": "write",
+          "rows": 516,
+          "seconds": 0.4446427000075346,
+          "rows_per_second": 1160.4823378214828
+        },
+        {
+          "dbms": "cassandra",
+          "entity": "*",
+          "phase": "write",
+          "rows": 1024,
+          "seconds": 1.9849853999912739,
+          "rows_per_second": 515.8728119635044
+        },
+        {
+          "dbms": "redis",
+          "entity": "*",
+          "phase": "write",
+          "rows": 508,
+          "seconds": 0.22210279999126215,
+          "rows_per_second": 2287.2291570389275
+        },
+        {
+          "dbms": "neo4j",
+          "entity": "*",
+          "phase": "write",
+          "rows": 913,
+          "seconds": 1.1016706000082195,
+          "rows_per_second": 828.7413678763763
+        }
+      ]
+    },
+    {
+      "size": 1024,
+      "mode": "multi",
+      "chunk_mb": 16,
+      "batch_lines": 2048,
+      "free_memory_mb": 433.13671875,
+      "repetition": 0,
+      "scenario": "repeated",
+      "rollback": true,
+      "failure": null,
+      "journal_bytes": 388552,
+      "peak_memory_mb": null,
+      "records": [
+        {
+          "dbms": "(sources)",
+          "entity": "*",
+          "phase": "infer",
+          "rows": 1024,
+          "seconds": 0.38208970001142006,
+          "rows_per_second": 2679.9989635140496
+        },
+        {
+          "dbms": "(all)",
+          "entity": "*",
+          "phase": "validate",
+          "rows": 1024,
+          "seconds": 1.1839526999974623,
+          "rows_per_second": 864.8994170140368
+        },
+        {
+          "dbms": "postgres",
+          "entity": "*",
+          "phase": "write",
+          "rows": 754,
+          "seconds": 0.5193090999964625,
+          "rows_per_second": 1451.9291112078265
+        },
+        {
+          "dbms": "postgres",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 636,
+          "seconds": 0.11008330000913702,
+          "rows_per_second": 5777.443081259477
+        },
+        {
+          "dbms": "mongodb",
+          "entity": "*",
+          "phase": "write",
+          "rows": 516,
+          "seconds": 0.43650010001147166,
+          "rows_per_second": 1182.1303133411402
+        },
+        {
+          "dbms": "mongodb",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 516,
+          "seconds": 0.06885079998755828,
+          "rows_per_second": 7494.466296589787
+        },
+        {
+          "dbms": "cassandra",
+          "entity": "*",
+          "phase": "write",
+          "rows": 1024,
+          "seconds": 2.4727725999982795,
+          "rows_per_second": 414.1100560563929
+        },
+        {
+          "dbms": "cassandra",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 1024,
+          "seconds": 1.1297132000036072,
+          "rows_per_second": 906.4247456759206
+        },
+        {
+          "dbms": "redis",
+          "entity": "*",
+          "phase": "write",
+          "rows": 508,
+          "seconds": 0.27799999999115244,
+          "rows_per_second": 1827.3381295545594
+        },
+        {
+          "dbms": "redis",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 22,
+          "seconds": 0.09913480002433062,
+          "rows_per_second": 221.92005223796838
+        },
+        {
+          "dbms": "neo4j",
+          "entity": "*",
+          "phase": "write",
+          "rows": 913,
+          "seconds": 1.4758145000087097,
+          "rows_per_second": 618.6414349463377
+        },
+        {
+          "dbms": "neo4j",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 527,
+          "seconds": 0.7102015999989817,
+          "rows_per_second": 742.0428227713873
+        }
+      ]
+    },
+    {
+      "size": 1024,
+      "mode": "multi",
+      "chunk_mb": 16,
+      "batch_lines": 2048,
+      "free_memory_mb": 715.46484375,
+      "repetition": 0,
+      "scenario": "repeated",
+      "rollback": false,
+      "failure": null,
+      "journal_bytes": 0,
+      "peak_memory_mb": null,
+      "records": [
+        {
+          "dbms": "(sources)",
+          "entity": "*",
+          "phase": "infer",
+          "rows": 1024,
+          "seconds": 0.33849860000191256,
+          "rows_per_second": 3025.1232944367102
+        },
+        {
+          "dbms": "(all)",
+          "entity": "*",
+          "phase": "validate",
+          "rows": 1024,
+          "seconds": 1.017458500005887,
+          "rows_per_second": 1006.4292548483061
+        },
+        {
+          "dbms": "postgres",
+          "entity": "*",
+          "phase": "write",
+          "rows": 754,
+          "seconds": 0.6180304000008618,
+          "rows_per_second": 1220.0047117406336
+        },
+        {
+          "dbms": "mongodb",
+          "entity": "*",
+          "phase": "write",
+          "rows": 516,
+          "seconds": 0.44198899999901187,
+          "rows_per_second": 1167.4498686644997
+        },
+        {
+          "dbms": "cassandra",
+          "entity": "*",
+          "phase": "write",
+          "rows": 1024,
+          "seconds": 1.5358623000065563,
+          "rows_per_second": 666.7264376471958
+        },
+        {
+          "dbms": "redis",
+          "entity": "*",
+          "phase": "write",
+          "rows": 508,
+          "seconds": 0.1581787000031909,
+          "rows_per_second": 3211.5575610986325
+        },
+        {
+          "dbms": "neo4j",
+          "entity": "*",
+          "phase": "write",
+          "rows": 913,
+          "seconds": 0.4625003000110155,
+          "rows_per_second": 1974.0527735403734
+        }
+      ]
+    },
+    {
+      "size": 1024,
+      "mode": "combined",
+      "chunk_mb": 16,
+      "batch_lines": 2048,
+      "free_memory_mb": 831.19140625,
+      "repetition": 0,
+      "scenario": "initial",
+      "rollback": true,
+      "failure": null,
+      "journal_bytes": 24182,
+      "peak_memory_mb": null,
+      "records": [
+        {
+          "dbms": "(sources)",
+          "entity": "*",
+          "phase": "infer",
+          "rows": 1024,
+          "seconds": 0.46519919999991544,
+          "rows_per_second": 2201.2075687150495
+        },
+        {
+          "dbms": "(all)",
+          "entity": "*",
+          "phase": "validate",
+          "rows": 1024,
+          "seconds": 0.9008413000119617,
+          "rows_per_second": 1136.715201652503
+        },
+        {
+          "dbms": "postgres",
+          "entity": "*",
+          "phase": "write",
+          "rows": 754,
+          "seconds": 0.4101913000049535,
+          "rows_per_second": 1838.1667285261647
+        },
+        {
+          "dbms": "postgres",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 636,
+          "seconds": 0.0703642000007676,
+          "rows_per_second": 9038.687286902457
+        },
+        {
+          "dbms": "mongodb",
+          "entity": "*",
+          "phase": "write",
+          "rows": 516,
+          "seconds": 0.4165835000021616,
+          "rows_per_second": 1238.6472339814768
+        },
+        {
+          "dbms": "mongodb",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 516,
+          "seconds": 0.06346640002448112,
+          "rows_per_second": 8130.286258570858
+        },
+        {
+          "dbms": "cassandra",
+          "entity": "*",
+          "phase": "write",
+          "rows": 1024,
+          "seconds": 1.5380972999992082,
+          "rows_per_second": 665.7576214460081
+        },
+        {
+          "dbms": "cassandra",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 0,
+          "seconds": 0.005461599997943267,
+          "rows_per_second": 0.0
+        },
+        {
+          "dbms": "redis",
+          "entity": "*",
+          "phase": "write",
+          "rows": 508,
+          "seconds": 0.3374406000075396,
+          "rows_per_second": 1505.4501443769643
+        },
+        {
+          "dbms": "redis",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 22,
+          "seconds": 0.10034509998513386,
+          "rows_per_second": 219.24339108994164
+        },
+        {
+          "dbms": "neo4j",
+          "entity": "*",
+          "phase": "write",
+          "rows": 913,
+          "seconds": 1.5090744999906747,
+          "rows_per_second": 605.0065785391257
+        },
+        {
+          "dbms": "neo4j",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 527,
+          "seconds": 0.46469700000307057,
+          "rows_per_second": 1134.0723094758903
+        }
+      ]
+    },
+    {
+      "size": 1024,
+      "mode": "combined",
+      "chunk_mb": 16,
+      "batch_lines": 2048,
+      "free_memory_mb": 688.96484375,
+      "repetition": 0,
+      "scenario": "initial",
+      "rollback": false,
+      "failure": null,
+      "journal_bytes": 0,
+      "peak_memory_mb": null,
+      "records": [
+        {
+          "dbms": "(sources)",
+          "entity": "*",
+          "phase": "infer",
+          "rows": 1024,
+          "seconds": 0.6726137999939965,
+          "rows_per_second": 1522.4189572220193
+        },
+        {
+          "dbms": "(all)",
+          "entity": "*",
+          "phase": "validate",
+          "rows": 1024,
+          "seconds": 0.8081528000038816,
+          "rows_per_second": 1267.0871152028203
+        },
+        {
+          "dbms": "postgres",
+          "entity": "*",
+          "phase": "write",
+          "rows": 754,
+          "seconds": 0.23760009999386966,
+          "rows_per_second": 3173.3993378767686
+        },
+        {
+          "dbms": "mongodb",
+          "entity": "*",
+          "phase": "write",
+          "rows": 516,
+          "seconds": 0.2120853999949759,
+          "rows_per_second": 2432.982185535749
+        },
+        {
+          "dbms": "cassandra",
+          "entity": "*",
+          "phase": "write",
+          "rows": 1024,
+          "seconds": 1.222810599996592,
+          "rows_per_second": 837.4150502153432
+        },
+        {
+          "dbms": "redis",
+          "entity": "*",
+          "phase": "write",
+          "rows": 508,
+          "seconds": 0.1609801000013249,
+          "rows_per_second": 3155.6695516763816
+        },
+        {
+          "dbms": "neo4j",
+          "entity": "*",
+          "phase": "write",
+          "rows": 913,
+          "seconds": 0.29883640000480227,
+          "rows_per_second": 3055.183371186804
+        }
+      ]
+    },
+    {
+      "size": 1024,
+      "mode": "combined",
+      "chunk_mb": 16,
+      "batch_lines": 2048,
+      "free_memory_mb": 930.0546875,
+      "repetition": 0,
+      "scenario": "repeated",
+      "rollback": true,
+      "failure": null,
+      "journal_bytes": 392505,
+      "peak_memory_mb": null,
+      "records": [
+        {
+          "dbms": "(sources)",
+          "entity": "*",
+          "phase": "infer",
+          "rows": 1024,
+          "seconds": 0.4588930000027176,
+          "rows_per_second": 2231.457006304162
+        },
+        {
+          "dbms": "(all)",
+          "entity": "*",
+          "phase": "validate",
+          "rows": 1024,
+          "seconds": 0.7177443999971729,
+          "rows_per_second": 1426.691730376487
+        },
+        {
+          "dbms": "postgres",
+          "entity": "*",
+          "phase": "write",
+          "rows": 754,
+          "seconds": 0.3532954999973299,
+          "rows_per_second": 2134.1907836519244
+        },
+        {
+          "dbms": "postgres",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 636,
+          "seconds": 0.06316969997715205,
+          "rows_per_second": 10068.118104566523
+        },
+        {
+          "dbms": "mongodb",
+          "entity": "*",
+          "phase": "write",
+          "rows": 516,
+          "seconds": 0.3573628000012832,
+          "rows_per_second": 1443.9107819788383
+        },
+        {
+          "dbms": "mongodb",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 516,
+          "seconds": 0.06915850003133528,
+          "rows_per_second": 7461.121912219086
+        },
+        {
+          "dbms": "cassandra",
+          "entity": "*",
+          "phase": "write",
+          "rows": 1024,
+          "seconds": 2.1021997000061674,
+          "rows_per_second": 487.10881273410695
+        },
+        {
+          "dbms": "cassandra",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 1024,
+          "seconds": 0.923258299997542,
+          "rows_per_second": 1109.1154014025394
+        },
+        {
+          "dbms": "redis",
+          "entity": "*",
+          "phase": "write",
+          "rows": 508,
+          "seconds": 0.5017556999955559,
+          "rows_per_second": 1012.4449009836846
+        },
+        {
+          "dbms": "redis",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 22,
+          "seconds": 0.13179360001231544,
+          "rows_per_second": 166.92768084295605
+        },
+        {
+          "dbms": "neo4j",
+          "entity": "*",
+          "phase": "write",
+          "rows": 913,
+          "seconds": 1.3008104000036838,
+          "rows_per_second": 701.8701572476776
+        },
+        {
+          "dbms": "neo4j",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 527,
+          "seconds": 0.4435213000251679,
+          "rows_per_second": 1188.2180178721858
+        }
+      ]
+    },
+    {
+      "size": 1024,
+      "mode": "combined",
+      "chunk_mb": 16,
+      "batch_lines": 2048,
+      "free_memory_mb": 717.30859375,
+      "repetition": 0,
+      "scenario": "repeated",
+      "rollback": false,
+      "failure": null,
+      "journal_bytes": 0,
+      "peak_memory_mb": null,
+      "records": [
+        {
+          "dbms": "(sources)",
+          "entity": "*",
+          "phase": "infer",
+          "rows": 1024,
+          "seconds": 0.6250548000098206,
+          "rows_per_second": 1638.2563576568189
+        },
+        {
+          "dbms": "(all)",
+          "entity": "*",
+          "phase": "validate",
+          "rows": 1024,
+          "seconds": 1.018260900003952,
+          "rows_per_second": 1005.636178307569
+        },
+        {
+          "dbms": "postgres",
+          "entity": "*",
+          "phase": "write",
+          "rows": 754,
+          "seconds": 0.5170815000019502,
+          "rows_per_second": 1458.1840580201695
+        },
+        {
+          "dbms": "mongodb",
+          "entity": "*",
+          "phase": "write",
+          "rows": 516,
+          "seconds": 0.4673425000073621,
+          "rows_per_second": 1104.115290160581
+        },
+        {
+          "dbms": "cassandra",
+          "entity": "*",
+          "phase": "write",
+          "rows": 1024,
+          "seconds": 1.6528681000054348,
+          "rows_per_second": 619.5291687198954
+        },
+        {
+          "dbms": "redis",
+          "entity": "*",
+          "phase": "write",
+          "rows": 508,
+          "seconds": 0.34826699999393895,
+          "rows_per_second": 1458.650977579963
+        },
+        {
+          "dbms": "neo4j",
+          "entity": "*",
+          "phase": "write",
+          "rows": 913,
+          "seconds": 0.6238364000018919,
+          "rows_per_second": 1463.5247318002464
+        }
+      ]
+    },
+    {
+      "size": 16384,
+      "mode": "multi",
+      "chunk_mb": 16,
+      "batch_lines": 2048,
+      "free_memory_mb": 835.37890625,
+      "repetition": 0,
+      "scenario": "initial",
+      "rollback": true,
+      "failure": null,
+      "journal_bytes": 489872,
+      "peak_memory_mb": null,
+      "records": [
+        {
+          "dbms": "(sources)",
+          "entity": "*",
+          "phase": "infer",
+          "rows": 16384,
+          "seconds": 1.3760325999901397,
+          "rows_per_second": 11906.69465252306
+        },
+        {
+          "dbms": "(all)",
+          "entity": "*",
+          "phase": "validate",
+          "rows": 16384,
+          "seconds": 3.3948266000079457,
+          "rows_per_second": 4826.166968280988
+        },
+        {
+          "dbms": "postgres",
+          "entity": "*",
+          "phase": "write",
+          "rows": 12068,
+          "seconds": 3.3146854999940842,
+          "rows_per_second": 3640.767728950918
+        },
+        {
+          "dbms": "postgres",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 10185,
+          "seconds": 0.2914948000543518,
+          "rows_per_second": 34940.58898512398
+        },
+        {
+          "dbms": "mongodb",
+          "entity": "*",
+          "phase": "write",
+          "rows": 8264,
+          "seconds": 2.421341699999175,
+          "rows_per_second": 3412.98380150262
+        },
+        {
+          "dbms": "mongodb",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 8264,
+          "seconds": 0.31468569999560714,
+          "rows_per_second": 26261.123400635497
+        },
+        {
+          "dbms": "cassandra",
+          "entity": "*",
+          "phase": "write",
+          "rows": 16384,
+          "seconds": 14.136095099995146,
+          "rows_per_second": 1159.0188014514438
+        },
+        {
+          "dbms": "cassandra",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 0,
+          "seconds": 0.005373899999540299,
+          "rows_per_second": 0.0
+        },
+        {
+          "dbms": "redis",
+          "entity": "*",
+          "phase": "write",
+          "rows": 8120,
+          "seconds": 1.5774304999940796,
+          "rows_per_second": 5147.611891636732
+        },
+        {
+          "dbms": "redis",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 819,
+          "seconds": 0.5902453000162495,
+          "rows_per_second": 1387.5586980149658
+        },
+        {
+          "dbms": "neo4j",
+          "entity": "*",
+          "phase": "write",
+          "rows": 14626,
+          "seconds": 6.8113761999993585,
+          "rows_per_second": 2147.2899999270894
+        },
+        {
+          "dbms": "neo4j",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 8960,
+          "seconds": 2.304918900015764,
+          "rows_per_second": 3887.3385089335334
+        }
+      ]
+    },
+    {
+      "size": 16384,
+      "mode": "multi",
+      "chunk_mb": 16,
+      "batch_lines": 2048,
+      "free_memory_mb": 963.109375,
+      "repetition": 0,
+      "scenario": "initial",
+      "rollback": false,
+      "failure": null,
+      "journal_bytes": 0,
+      "peak_memory_mb": null,
+      "records": [
+        {
+          "dbms": "(sources)",
+          "entity": "*",
+          "phase": "infer",
+          "rows": 16384,
+          "seconds": 2.0957035000028554,
+          "rows_per_second": 7817.899812629829
+        },
+        {
+          "dbms": "(all)",
+          "entity": "*",
+          "phase": "validate",
+          "rows": 16384,
+          "seconds": 4.548111500000232,
+          "rows_per_second": 3602.374304147813
+        },
+        {
+          "dbms": "postgres",
+          "entity": "*",
+          "phase": "write",
+          "rows": 12068,
+          "seconds": 2.334815599999274,
+          "rows_per_second": 5168.716535902772
+        },
+        {
+          "dbms": "mongodb",
+          "entity": "*",
+          "phase": "write",
+          "rows": 8264,
+          "seconds": 3.455492300010519,
+          "rows_per_second": 2391.5550325419167
+        },
+        {
+          "dbms": "cassandra",
+          "entity": "*",
+          "phase": "write",
+          "rows": 16384,
+          "seconds": 13.170762900001137,
+          "rows_per_second": 1243.9674242407466
+        },
+        {
+          "dbms": "redis",
+          "entity": "*",
+          "phase": "write",
+          "rows": 8120,
+          "seconds": 0.8056577000097604,
+          "rows_per_second": 10078.72201792601
+        },
+        {
+          "dbms": "neo4j",
+          "entity": "*",
+          "phase": "write",
+          "rows": 14626,
+          "seconds": 4.0234007999970345,
+          "rows_per_second": 3635.2331589760533
+        }
+      ]
+    },
+    {
+      "size": 16384,
+      "mode": "multi",
+      "chunk_mb": 16,
+      "batch_lines": 2048,
+      "free_memory_mb": 591.875,
+      "repetition": 0,
+      "scenario": "repeated",
+      "rollback": true,
+      "failure": null,
+      "journal_bytes": 6374773,
+      "peak_memory_mb": null,
+      "records": [
+        {
+          "dbms": "(sources)",
+          "entity": "*",
+          "phase": "infer",
+          "rows": 16384,
+          "seconds": 1.591907900001388,
+          "rows_per_second": 10292.052699773469
+        },
+        {
+          "dbms": "(all)",
+          "entity": "*",
+          "phase": "validate",
+          "rows": 16384,
+          "seconds": 3.602821100008441,
+          "rows_per_second": 4547.547476049148
+        },
+        {
+          "dbms": "postgres",
+          "entity": "*",
+          "phase": "write",
+          "rows": 12068,
+          "seconds": 2.6637902000074973,
+          "rows_per_second": 4530.386814984917
+        },
+        {
+          "dbms": "postgres",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 10185,
+          "seconds": 0.4291889000160154,
+          "rows_per_second": 23730.80943989917
+        },
+        {
+          "dbms": "mongodb",
+          "entity": "*",
+          "phase": "write",
+          "rows": 8264,
+          "seconds": 3.3532878999976674,
+          "rows_per_second": 2464.4469089593376
+        },
+        {
+          "dbms": "mongodb",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 8264,
+          "seconds": 0.6423964999848977,
+          "rows_per_second": 12864.32911791126
+        },
+        {
+          "dbms": "cassandra",
+          "entity": "*",
+          "phase": "write",
+          "rows": 16384,
+          "seconds": 36.934523599993554,
+          "rows_per_second": 443.5958123473091
+        },
+        {
+          "dbms": "cassandra",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 16384,
+          "seconds": 21.54048630000034,
+          "rows_per_second": 760.6142113885211
+        },
+        {
+          "dbms": "redis",
+          "entity": "*",
+          "phase": "write",
+          "rows": 8120,
+          "seconds": 1.8134643999947002,
+          "rows_per_second": 4477.617536921999
+        },
+        {
+          "dbms": "redis",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 819,
+          "seconds": 0.6681194999691797,
+          "rows_per_second": 1225.8286130516776
+        },
+        {
+          "dbms": "neo4j",
+          "entity": "*",
+          "phase": "write",
+          "rows": 14626,
+          "seconds": 6.394373199989786,
+          "rows_per_second": 2287.3234862211925
+        },
+        {
+          "dbms": "neo4j",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 8960,
+          "seconds": 1.6226113000157056,
+          "rows_per_second": 5521.9632698929645
+        }
+      ]
+    },
+    {
+      "size": 16384,
+      "mode": "multi",
+      "chunk_mb": 16,
+      "batch_lines": 2048,
+      "free_memory_mb": 661.9453125,
+      "repetition": 0,
+      "scenario": "repeated",
+      "rollback": false,
+      "failure": null,
+      "journal_bytes": 0,
+      "peak_memory_mb": null,
+      "records": [
+        {
+          "dbms": "(sources)",
+          "entity": "*",
+          "phase": "infer",
+          "rows": 16384,
+          "seconds": 2.658664400005364,
+          "rows_per_second": 6162.4927162551785
+        },
+        {
+          "dbms": "(all)",
+          "entity": "*",
+          "phase": "validate",
+          "rows": 16384,
+          "seconds": 3.906622399998014,
+          "rows_per_second": 4193.904176663793
+        },
+        {
+          "dbms": "postgres",
+          "entity": "*",
+          "phase": "write",
+          "rows": 12068,
+          "seconds": 2.644147500002873,
+          "rows_per_second": 4564.041907642023
+        },
+        {
+          "dbms": "mongodb",
+          "entity": "*",
+          "phase": "write",
+          "rows": 8264,
+          "seconds": 2.9679737000114983,
+          "rows_per_second": 2784.3912498173363
+        },
+        {
+          "dbms": "cassandra",
+          "entity": "*",
+          "phase": "write",
+          "rows": 16384,
+          "seconds": 15.858748899991042,
+          "rows_per_second": 1033.1205887249564
+        },
+        {
+          "dbms": "redis",
+          "entity": "*",
+          "phase": "write",
+          "rows": 8120,
+          "seconds": 1.0703880000073696,
+          "rows_per_second": 7586.034223051916
+        },
+        {
+          "dbms": "neo4j",
+          "entity": "*",
+          "phase": "write",
+          "rows": 14626,
+          "seconds": 3.8852401000040118,
+          "rows_per_second": 3764.5035116323693
+        }
+      ]
+    },
+    {
+      "size": 16384,
+      "mode": "combined",
+      "chunk_mb": 35,
+      "batch_lines": 2048,
+      "free_memory_mb": 757.109375,
+      "repetition": 0,
+      "scenario": "initial",
+      "rollback": true,
+      "failure": null,
+      "journal_bytes": 558419,
+      "peak_memory_mb": null,
+      "records": [
+        {
+          "dbms": "(sources)",
+          "entity": "*",
+          "phase": "infer",
+          "rows": 16384,
+          "seconds": 3.1266948000120465,
+          "rows_per_second": 5240.038138655835
+        },
+        {
+          "dbms": "(all)",
+          "entity": "*",
+          "phase": "validate",
+          "rows": 16384,
+          "seconds": 3.3498148000071524,
+          "rows_per_second": 4891.016661567385
+        },
+        {
+          "dbms": "postgres",
+          "entity": "*",
+          "phase": "write",
+          "rows": 12068,
+          "seconds": 1.6724082000000635,
+          "rows_per_second": 7215.9416582623435
+        },
+        {
+          "dbms": "postgres",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 10185,
+          "seconds": 0.16184130005422048,
+          "rows_per_second": 62932.02042116441
+        },
+        {
+          "dbms": "mongodb",
+          "entity": "*",
+          "phase": "write",
+          "rows": 8264,
+          "seconds": 4.232636300002923,
+          "rows_per_second": 1952.4474616433008
+        },
+        {
+          "dbms": "mongodb",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 8264,
+          "seconds": 0.581299500001478,
+          "rows_per_second": 14216.42371957827
+        },
+        {
+          "dbms": "cassandra",
+          "entity": "*",
+          "phase": "write",
+          "rows": 16384,
+          "seconds": 15.564779500011355,
+          "rows_per_second": 1052.6329653425573
+        },
+        {
+          "dbms": "cassandra",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 0,
+          "seconds": 0.035979299995233305,
+          "rows_per_second": 0.0
+        },
+        {
+          "dbms": "redis",
+          "entity": "*",
+          "phase": "write",
+          "rows": 8120,
+          "seconds": 4.6453333999961615,
+          "rows_per_second": 1747.990790070463
+        },
+        {
+          "dbms": "redis",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 819,
+          "seconds": 1.8033528000232764,
+          "rows_per_second": 454.1540623606368
+        },
+        {
+          "dbms": "neo4j",
+          "entity": "*",
+          "phase": "write",
+          "rows": 14626,
+          "seconds": 9.839486299999407,
+          "rows_per_second": 1486.459714873619
+        },
+        {
+          "dbms": "neo4j",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 8960,
+          "seconds": 3.5695914999669185,
+          "rows_per_second": 2510.091140704206
+        }
+      ]
+    },
+    {
+      "size": 16384,
+      "mode": "combined",
+      "chunk_mb": 35,
+      "batch_lines": 2048,
+      "free_memory_mb": 831.12109375,
+      "repetition": 0,
+      "scenario": "initial",
+      "rollback": false,
+      "failure": null,
+      "journal_bytes": 0,
+      "peak_memory_mb": null,
+      "records": [
+        {
+          "dbms": "(sources)",
+          "entity": "*",
+          "phase": "infer",
+          "rows": 16384,
+          "seconds": 2.093470100007835,
+          "rows_per_second": 7826.240269655002
+        },
+        {
+          "dbms": "(all)",
+          "entity": "*",
+          "phase": "validate",
+          "rows": 16384,
+          "seconds": 3.387975399993593,
+          "rows_per_second": 4835.926494634815
+        },
+        {
+          "dbms": "postgres",
+          "entity": "*",
+          "phase": "write",
+          "rows": 12068,
+          "seconds": 2.1194507999898633,
+          "rows_per_second": 5693.927879834586
+        },
+        {
+          "dbms": "mongodb",
+          "entity": "*",
+          "phase": "write",
+          "rows": 8264,
+          "seconds": 3.5790864000009606,
+          "rows_per_second": 2308.9691268692986
+        },
+        {
+          "dbms": "cassandra",
+          "entity": "*",
+          "phase": "write",
+          "rows": 16384,
+          "seconds": 13.222288400007528,
+          "rows_per_second": 1239.1198485725565
+        },
+        {
+          "dbms": "redis",
+          "entity": "*",
+          "phase": "write",
+          "rows": 8120,
+          "seconds": 2.6776134999963688,
+          "rows_per_second": 3032.5511878435823
+        },
+        {
+          "dbms": "neo4j",
+          "entity": "*",
+          "phase": "write",
+          "rows": 14626,
+          "seconds": 5.666596499999287,
+          "rows_per_second": 2581.0907835067915
+        }
+      ]
+    },
+    {
+      "size": 16384,
+      "mode": "combined",
+      "chunk_mb": 35,
+      "batch_lines": 2048,
+      "free_memory_mb": 1016.15625,
+      "repetition": 0,
+      "scenario": "repeated",
+      "rollback": true,
+      "failure": null,
+      "journal_bytes": 6511863,
+      "peak_memory_mb": null,
+      "records": [
+        {
+          "dbms": "(sources)",
+          "entity": "*",
+          "phase": "infer",
+          "rows": 16384,
+          "seconds": 2.599497399991378,
+          "rows_per_second": 6302.756832937914
+        },
+        {
+          "dbms": "(all)",
+          "entity": "*",
+          "phase": "validate",
+          "rows": 16384,
+          "seconds": 3.8959279999980936,
+          "rows_per_second": 4205.416527206873
+        },
+        {
+          "dbms": "postgres",
+          "entity": "*",
+          "phase": "write",
+          "rows": 12068,
+          "seconds": 3.2485837999993237,
+          "rows_per_second": 3714.8495292017747
+        },
+        {
+          "dbms": "postgres",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 10185,
+          "seconds": 0.4643068000441417,
+          "rows_per_second": 21935.926846282913
+        },
+        {
+          "dbms": "mongodb",
+          "entity": "*",
+          "phase": "write",
+          "rows": 8264,
+          "seconds": 3.610348800008069,
+          "rows_per_second": 2288.9755139396866
+        },
+        {
+          "dbms": "mongodb",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 8264,
+          "seconds": 0.6771434000256704,
+          "rows_per_second": 12204.209624854519
+        },
+        {
+          "dbms": "cassandra",
+          "entity": "*",
+          "phase": "write",
+          "rows": 16384,
+          "seconds": 42.51558940000541,
+          "rows_per_second": 385.3645270174219
+        },
+        {
+          "dbms": "cassandra",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 16384,
+          "seconds": 25.976551899977494,
+          "rows_per_second": 630.7226633883689
+        },
+        {
+          "dbms": "redis",
+          "entity": "*",
+          "phase": "write",
+          "rows": 8120,
+          "seconds": 3.3970077999983914,
+          "rows_per_second": 2390.33893298798
+        },
+        {
+          "dbms": "redis",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 819,
+          "seconds": 1.464758600006462,
+          "rows_per_second": 559.1365020805387
+        },
+        {
+          "dbms": "neo4j",
+          "entity": "*",
+          "phase": "write",
+          "rows": 14626,
+          "seconds": 7.258591900012107,
+          "rows_per_second": 2014.9913649196349
+        },
+        {
+          "dbms": "neo4j",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 8960,
+          "seconds": 1.7522747000184609,
+          "rows_per_second": 5113.353516948914
+        }
+      ]
+    },
+    {
+      "size": 16384,
+      "mode": "combined",
+      "chunk_mb": 35,
+      "batch_lines": 2048,
+      "free_memory_mb": 770.875,
+      "repetition": 0,
+      "scenario": "repeated",
+      "rollback": false,
+      "failure": null,
+      "journal_bytes": 0,
+      "peak_memory_mb": null,
+      "records": [
+        {
+          "dbms": "(sources)",
+          "entity": "*",
+          "phase": "infer",
+          "rows": 16384,
+          "seconds": 1.5316408999933628,
+          "rows_per_second": 10697.024348247032
+        },
+        {
+          "dbms": "(all)",
+          "entity": "*",
+          "phase": "validate",
+          "rows": 16384,
+          "seconds": 4.373763399999007,
+          "rows_per_second": 3745.973090360517
+        },
+        {
+          "dbms": "postgres",
+          "entity": "*",
+          "phase": "write",
+          "rows": 12068,
+          "seconds": 2.5816589999885764,
+          "rows_per_second": 4674.513558937644
+        },
+        {
+          "dbms": "mongodb",
+          "entity": "*",
+          "phase": "write",
+          "rows": 8264,
+          "seconds": 3.404430799986585,
+          "rows_per_second": 2427.4248723259593
+        },
+        {
+          "dbms": "cassandra",
+          "entity": "*",
+          "phase": "write",
+          "rows": 16384,
+          "seconds": 19.009131500002695,
+          "rows_per_second": 861.901555049881
+        },
+        {
+          "dbms": "redis",
+          "entity": "*",
+          "phase": "write",
+          "rows": 8120,
+          "seconds": 1.709373300007428,
+          "rows_per_second": 4750.278947240322
+        },
+        {
+          "dbms": "neo4j",
+          "entity": "*",
+          "phase": "write",
+          "rows": 14626,
+          "seconds": 4.713652799997362,
+          "rows_per_second": 3102.901427107271
+        }
+      ]
+    },
+    {
+      "size": 32768,
+      "mode": "multi",
+      "chunk_mb": 24,
+      "batch_lines": 2048,
+      "free_memory_mb": 723.90234375,
+      "repetition": 0,
+      "scenario": "initial",
+      "rollback": true,
+      "failure": null,
+      "journal_bytes": 1436080,
+      "peak_memory_mb": null,
+      "records": [
+        {
+          "dbms": "(sources)",
+          "entity": "*",
+          "phase": "infer",
+          "rows": 32768,
+          "seconds": 2.7098629000101937,
+          "rows_per_second": 12092.124660578487
+        },
+        {
+          "dbms": "(all)",
+          "entity": "*",
+          "phase": "validate",
+          "rows": 32768,
+          "seconds": 7.165812100007315,
+          "rows_per_second": 4572.8243418448765
+        },
+        {
+          "dbms": "postgres",
+          "entity": "*",
+          "phase": "write",
+          "rows": 24137,
+          "seconds": 2.547039000011864,
+          "rows_per_second": 9476.494077981362
+        },
+        {
+          "dbms": "postgres",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 20409,
+          "seconds": 0.25818030000664294,
+          "rows_per_second": 79049.40849272729
+        },
+        {
+          "dbms": "mongodb",
+          "entity": "*",
+          "phase": "write",
+          "rows": 16529,
+          "seconds": 6.1916080999944825,
+          "rows_per_second": 2669.581106080459
+        },
+        {
+          "dbms": "mongodb",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 16529,
+          "seconds": 0.8913916999881621,
+          "rows_per_second": 18542.914411497783
+        },
+        {
+          "dbms": "cassandra",
+          "entity": "*",
+          "phase": "write",
+          "rows": 32768,
+          "seconds": 28.22630969999591,
+          "rows_per_second": 1160.902730405624
+        },
+        {
+          "dbms": "cassandra",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 0,
+          "seconds": 0.006759500000043772,
+          "rows_per_second": 0.0
+        },
+        {
+          "dbms": "redis",
+          "entity": "*",
+          "phase": "write",
+          "rows": 16239,
+          "seconds": 2.8031367999938084,
+          "rows_per_second": 5793.152870753888
+        },
+        {
+          "dbms": "redis",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 3144,
+          "seconds": 1.1568038999685086,
+          "rows_per_second": 2717.833160906173
+        },
+        {
+          "dbms": "neo4j",
+          "entity": "*",
+          "phase": "write",
+          "rows": 29254,
+          "seconds": 14.43127960000129,
+          "rows_per_second": 2027.1244692672565
+        },
+        {
+          "dbms": "neo4j",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 19051,
+          "seconds": 5.485665900007007,
+          "rows_per_second": 3472.8691734536123
+        }
+      ]
+    },
+    {
+      "size": 32768,
+      "mode": "multi",
+      "chunk_mb": 24,
+      "batch_lines": 2048,
+      "free_memory_mb": 968.55859375,
+      "repetition": 0,
+      "scenario": "initial",
+      "rollback": false,
+      "failure": null,
+      "journal_bytes": 0,
+      "peak_memory_mb": null,
+      "records": [
+        {
+          "dbms": "(sources)",
+          "entity": "*",
+          "phase": "infer",
+          "rows": 32768,
+          "seconds": 3.221021599994856,
+          "rows_per_second": 10173.169903626953
+        },
+        {
+          "dbms": "(all)",
+          "entity": "*",
+          "phase": "validate",
+          "rows": 32768,
+          "seconds": 7.61703330000455,
+          "rows_per_second": 4301.937343503595
+        },
+        {
+          "dbms": "postgres",
+          "entity": "*",
+          "phase": "write",
+          "rows": 24137,
+          "seconds": 2.6568008000031114,
+          "rows_per_second": 9084.986725377279
+        },
+        {
+          "dbms": "mongodb",
+          "entity": "*",
+          "phase": "write",
+          "rows": 16529,
+          "seconds": 5.276469700009329,
+          "rows_per_second": 3132.5869264388602
+        },
+        {
+          "dbms": "cassandra",
+          "entity": "*",
+          "phase": "write",
+          "rows": 32768,
+          "seconds": 28.844046800004435,
+          "rows_per_second": 1136.04031456484
+        },
+        {
+          "dbms": "redis",
+          "entity": "*",
+          "phase": "write",
+          "rows": 16239,
+          "seconds": 1.5889557000045897,
+          "rows_per_second": 10219.919913407966
+        },
+        {
+          "dbms": "neo4j",
+          "entity": "*",
+          "phase": "write",
+          "rows": 29254,
+          "seconds": 8.82438920000277,
+          "rows_per_second": 3315.130298195689
+        }
+      ]
+    },
+    {
+      "size": 32768,
+      "mode": "multi",
+      "chunk_mb": 24,
+      "batch_lines": 2048,
+      "free_memory_mb": 817.9453125,
+      "repetition": 0,
+      "scenario": "repeated",
+      "rollback": true,
+      "failure": null,
+      "journal_bytes": 13221901,
+      "peak_memory_mb": null,
+      "records": [
+        {
+          "dbms": "(sources)",
+          "entity": "*",
+          "phase": "infer",
+          "rows": 32768,
+          "seconds": 3.374870400002692,
+          "rows_per_second": 9709.409878368622
+        },
+        {
+          "dbms": "(all)",
+          "entity": "*",
+          "phase": "validate",
+          "rows": 32768,
+          "seconds": 5.740553199997521,
+          "rows_per_second": 5708.1606699532285
+        },
+        {
+          "dbms": "postgres",
+          "entity": "*",
+          "phase": "write",
+          "rows": 24137,
+          "seconds": 4.449515599990264,
+          "rows_per_second": 5424.635436732218
+        },
+        {
+          "dbms": "postgres",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 20409,
+          "seconds": 0.5888757000066107,
+          "rows_per_second": 34657.56865119564
+        },
+        {
+          "dbms": "mongodb",
+          "entity": "*",
+          "phase": "write",
+          "rows": 16529,
+          "seconds": 5.263025599997491,
+          "rows_per_second": 3140.5889418451397
+        },
+        {
+          "dbms": "mongodb",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 16529,
+          "seconds": 1.1073638999951072,
+          "rows_per_second": 14926.43926723007
+        },
+        {
+          "dbms": "cassandra",
+          "entity": "*",
+          "phase": "write",
+          "rows": 32768,
+          "seconds": 67.31042039999738,
+          "rows_per_second": 486.8191255569884
+        },
+        {
+          "dbms": "cassandra",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 32768,
+          "seconds": 42.97672949999105,
+          "rows_per_second": 762.4591350071629
+        },
+        {
+          "dbms": "redis",
+          "entity": "*",
+          "phase": "write",
+          "rows": 16239,
+          "seconds": 2.2484603999910178,
+          "rows_per_second": 7222.275295604438
+        },
+        {
+          "dbms": "redis",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 3144,
+          "seconds": 0.7824259000190068,
+          "rows_per_second": 4018.271889930568
+        },
+        {
+          "dbms": "neo4j",
+          "entity": "*",
+          "phase": "write",
+          "rows": 29254,
+          "seconds": 12.459404399996856,
+          "rows_per_second": 2347.945299857783
+        },
+        {
+          "dbms": "neo4j",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 19051,
+          "seconds": 3.5881718000164255,
+          "rows_per_second": 5309.389032017026
+        }
+      ]
+    },
+    {
+      "size": 32768,
+      "mode": "multi",
+      "chunk_mb": 24,
+      "batch_lines": 2048,
+      "free_memory_mb": 713.0,
+      "repetition": 0,
+      "scenario": "repeated",
+      "rollback": false,
+      "failure": null,
+      "journal_bytes": 0,
+      "peak_memory_mb": null,
+      "records": [
+        {
+          "dbms": "(sources)",
+          "entity": "*",
+          "phase": "infer",
+          "rows": 32768,
+          "seconds": 3.952957500005141,
+          "rows_per_second": 8289.489578361869
+        },
+        {
+          "dbms": "(all)",
+          "entity": "*",
+          "phase": "validate",
+          "rows": 32768,
+          "seconds": 5.046260600007372,
+          "rows_per_second": 6493.521162968105
+        },
+        {
+          "dbms": "postgres",
+          "entity": "*",
+          "phase": "write",
+          "rows": 24137,
+          "seconds": 4.259577899996657,
+          "rows_per_second": 5666.523906046875
+        },
+        {
+          "dbms": "mongodb",
+          "entity": "*",
+          "phase": "write",
+          "rows": 16529,
+          "seconds": 4.684170500011533,
+          "rows_per_second": 3528.6930738237015
+        },
+        {
+          "dbms": "cassandra",
+          "entity": "*",
+          "phase": "write",
+          "rows": 32768,
+          "seconds": 28.201685899999575,
+          "rows_per_second": 1161.9163519582528
+        },
+        {
+          "dbms": "redis",
+          "entity": "*",
+          "phase": "write",
+          "rows": 16239,
+          "seconds": 1.053958699994837,
+          "rows_per_second": 15407.62460623889
+        },
+        {
+          "dbms": "neo4j",
+          "entity": "*",
+          "phase": "write",
+          "rows": 29254,
+          "seconds": 9.101010900005349,
+          "rows_per_second": 3214.3681972716686
+        }
+      ]
+    },
+    {
+      "size": 32768,
+      "mode": "combined",
+      "chunk_mb": 71,
+      "batch_lines": 2048,
+      "free_memory_mb": 699.8828125,
+      "repetition": 0,
+      "scenario": "initial",
+      "rollback": true,
+      "failure": null,
+      "journal_bytes": 1847906,
+      "peak_memory_mb": null,
+      "records": [
+        {
+          "dbms": "(sources)",
+          "entity": "*",
+          "phase": "infer",
+          "rows": 32768,
+          "seconds": 3.5706045999977505,
+          "rows_per_second": 9177.157280316236
+        },
+        {
+          "dbms": "(all)",
+          "entity": "*",
+          "phase": "validate",
+          "rows": 32768,
+          "seconds": 7.863712399994256,
+          "rows_per_second": 4166.988609606823
+        },
+        {
+          "dbms": "postgres",
+          "entity": "*",
+          "phase": "write",
+          "rows": 24137,
+          "seconds": 3.221050699998159,
+          "rows_per_second": 7493.517565561385
+        },
+        {
+          "dbms": "postgres",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 20409,
+          "seconds": 0.2841203999996651,
+          "rows_per_second": 71832.22324065451
+        },
+        {
+          "dbms": "mongodb",
+          "entity": "*",
+          "phase": "write",
+          "rows": 16529,
+          "seconds": 6.695125400001416,
+          "rows_per_second": 2468.8111144261024
+        },
+        {
+          "dbms": "mongodb",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 16529,
+          "seconds": 0.9724694000178715,
+          "rows_per_second": 16996.93584157634
+        },
+        {
+          "dbms": "cassandra",
+          "entity": "*",
+          "phase": "write",
+          "rows": 32768,
+          "seconds": 27.112275999999838,
+          "rows_per_second": 1208.6038073675627
+        },
+        {
+          "dbms": "cassandra",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 0,
+          "seconds": 0.00509439998131711,
+          "rows_per_second": 0.0
+        },
+        {
+          "dbms": "redis",
+          "entity": "*",
+          "phase": "write",
+          "rows": 16239,
+          "seconds": 6.60244380000222,
+          "rows_per_second": 2459.5438434469584
+        },
+        {
+          "dbms": "redis",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 3144,
+          "seconds": 2.8146294000034686,
+          "rows_per_second": 1117.020947765317
+        },
+        {
+          "dbms": "neo4j",
+          "entity": "*",
+          "phase": "write",
+          "rows": 29254,
+          "seconds": 14.743211500011967,
+          "rows_per_second": 1984.2352529485354
+        },
+        {
+          "dbms": "neo4j",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 19051,
+          "seconds": 3.549516599974595,
+          "rows_per_second": 5367.209720933931
+        }
+      ]
+    },
+    {
+      "size": 32768,
+      "mode": "combined",
+      "chunk_mb": 71,
+      "batch_lines": 2048,
+      "free_memory_mb": 897.65625,
+      "repetition": 0,
+      "scenario": "initial",
+      "rollback": false,
+      "failure": null,
+      "journal_bytes": 0,
+      "peak_memory_mb": null,
+      "records": [
+        {
+          "dbms": "(sources)",
+          "entity": "*",
+          "phase": "infer",
+          "rows": 32768,
+          "seconds": 3.0420483999914723,
+          "rows_per_second": 10771.689234165984
+        },
+        {
+          "dbms": "(all)",
+          "entity": "*",
+          "phase": "validate",
+          "rows": 32768,
+          "seconds": 7.716776500004926,
+          "rows_per_second": 4246.332649387874
+        },
+        {
+          "dbms": "postgres",
+          "entity": "*",
+          "phase": "write",
+          "rows": 24137,
+          "seconds": 3.9837532000092324,
+          "rows_per_second": 6058.859268677604
+        },
+        {
+          "dbms": "mongodb",
+          "entity": "*",
+          "phase": "write",
+          "rows": 16529,
+          "seconds": 4.281177800003206,
+          "rows_per_second": 3860.8534314990657
+        },
+        {
+          "dbms": "cassandra",
+          "entity": "*",
+          "phase": "write",
+          "rows": 32768,
+          "seconds": 28.224685399996815,
+          "rows_per_second": 1160.9695390972788
+        },
+        {
+          "dbms": "redis",
+          "entity": "*",
+          "phase": "write",
+          "rows": 16239,
+          "seconds": 3.6945114999980433,
+          "rows_per_second": 4395.43901812421
+        },
+        {
+          "dbms": "neo4j",
+          "entity": "*",
+          "phase": "write",
+          "rows": 29254,
+          "seconds": 12.045469900011085,
+          "rows_per_second": 2428.6308664449098
+        }
+      ]
+    },
+    {
+      "size": 32768,
+      "mode": "combined",
+      "chunk_mb": 71,
+      "batch_lines": 2048,
+      "free_memory_mb": 851.78125,
+      "repetition": 0,
+      "scenario": "repeated",
+      "rollback": true,
+      "failure": null,
+      "journal_bytes": 13770858,
+      "peak_memory_mb": null,
+      "records": [
+        {
+          "dbms": "(sources)",
+          "entity": "*",
+          "phase": "infer",
+          "rows": 32768,
+          "seconds": 5.527198799987673,
+          "rows_per_second": 5928.500346336933
+        },
+        {
+          "dbms": "(all)",
+          "entity": "*",
+          "phase": "validate",
+          "rows": 32768,
+          "seconds": 10.96854839999287,
+          "rows_per_second": 2987.4509192138225
+        },
+        {
+          "dbms": "postgres",
+          "entity": "*",
+          "phase": "write",
+          "rows": 24137,
+          "seconds": 7.644910200004233,
+          "rows_per_second": 3157.2640316934835
+        },
+        {
+          "dbms": "postgres",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 20409,
+          "seconds": 1.1557204999990063,
+          "rows_per_second": 17659.113946683086
+        },
+        {
+          "dbms": "mongodb",
+          "entity": "*",
+          "phase": "write",
+          "rows": 16529,
+          "seconds": 7.871879300000728,
+          "rows_per_second": 2099.7527235965713
+        },
+        {
+          "dbms": "mongodb",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 16529,
+          "seconds": 1.4449313000077382,
+          "rows_per_second": 11439.298186641456
+        },
+        {
+          "dbms": "cassandra",
+          "entity": "*",
+          "phase": "write",
+          "rows": 32768,
+          "seconds": 91.44829690000915,
+          "rows_per_second": 358.3226928307805
+        },
+        {
+          "dbms": "cassandra",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 32768,
+          "seconds": 57.68353910004953,
+          "rows_per_second": 568.0650062605445
+        },
+        {
+          "dbms": "redis",
+          "entity": "*",
+          "phase": "write",
+          "rows": 16239,
+          "seconds": 6.995983299988438,
+          "rows_per_second": 2321.1890743116605
+        },
+        {
+          "dbms": "redis",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 3144,
+          "seconds": 3.085084899998037,
+          "rows_per_second": 1019.0967516005801
+        },
+        {
+          "dbms": "neo4j",
+          "entity": "*",
+          "phase": "write",
+          "rows": 29254,
+          "seconds": 19.356850700001814,
+          "rows_per_second": 1511.299562794957
+        },
+        {
+          "dbms": "neo4j",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 19051,
+          "seconds": 7.279964300003485,
+          "rows_per_second": 2616.908437310727
+        }
+      ]
+    },
+    {
+      "size": 32768,
+      "mode": "combined",
+      "chunk_mb": 71,
+      "batch_lines": 2048,
+      "free_memory_mb": 794.5703125,
+      "repetition": 0,
+      "scenario": "repeated",
+      "rollback": false,
+      "failure": null,
+      "journal_bytes": 0,
+      "peak_memory_mb": null,
+      "records": [
+        {
+          "dbms": "(sources)",
+          "entity": "*",
+          "phase": "infer",
+          "rows": 32768,
+          "seconds": 4.4411083000013605,
+          "rows_per_second": 7378.338420612252
+        },
+        {
+          "dbms": "(all)",
+          "entity": "*",
+          "phase": "validate",
+          "rows": 32768,
+          "seconds": 7.428429599996889,
+          "rows_per_second": 4411.16114232458
+        },
+        {
+          "dbms": "postgres",
+          "entity": "*",
+          "phase": "write",
+          "rows": 24137,
+          "seconds": 3.0066102999990107,
+          "rows_per_second": 8027.977553329057
+        },
+        {
+          "dbms": "mongodb",
+          "entity": "*",
+          "phase": "write",
+          "rows": 16529,
+          "seconds": 5.594730800003163,
+          "rows_per_second": 2954.387010004245
+        },
+        {
+          "dbms": "cassandra",
+          "entity": "*",
+          "phase": "write",
+          "rows": 32768,
+          "seconds": 36.55486859999655,
+          "rows_per_second": 896.4059030977638
+        },
+        {
+          "dbms": "redis",
+          "entity": "*",
+          "phase": "write",
+          "rows": 16239,
+          "seconds": 3.8356244000024162,
+          "rows_per_second": 4233.7304976967425
+        },
+        {
+          "dbms": "neo4j",
+          "entity": "*",
+          "phase": "write",
+          "rows": 29254,
+          "seconds": 11.643737799997325,
+          "rows_per_second": 2512.4234590722854
+        }
+      ]
+    },
+    {
+      "size": 65536,
+      "mode": "multi",
+      "chunk_mb": 48,
+      "batch_lines": 2048,
+      "free_memory_mb": 840.8515625,
+      "repetition": 0,
+      "scenario": "initial",
+      "rollback": true,
+      "failure": null,
+      "journal_bytes": 4478997,
+      "peak_memory_mb": null,
+      "records": [
+        {
+          "dbms": "(sources)",
+          "entity": "*",
+          "phase": "infer",
+          "rows": 65536,
+          "seconds": 8.911332700008643,
+          "rows_per_second": 7354.231090478356
+        },
+        {
+          "dbms": "(all)",
+          "entity": "*",
+          "phase": "validate",
+          "rows": 65536,
+          "seconds": 17.72349750000285,
+          "rows_per_second": 3697.6900298594824
+        },
+        {
+          "dbms": "postgres",
+          "entity": "*",
+          "phase": "write",
+          "rows": 48273,
+          "seconds": 10.544689500005916,
+          "rows_per_second": 4577.944186974203
+        },
+        {
+          "dbms": "postgres",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 40969,
+          "seconds": 0.9018035999906715,
+          "rows_per_second": 45430.06925279938
+        },
+        {
+          "dbms": "mongodb",
+          "entity": "*",
+          "phase": "write",
+          "rows": 33057,
+          "seconds": 14.973964699995122,
+          "rows_per_second": 2207.631757006264
+        },
+        {
+          "dbms": "mongodb",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 33057,
+          "seconds": 2.14812889994937,
+          "rows_per_second": 15388.741337067404
+        },
+        {
+          "dbms": "cassandra",
+          "entity": "*",
+          "phase": "write",
+          "rows": 65536,
+          "seconds": 63.44782880001003,
+          "rows_per_second": 1032.9116258110575
+        },
+        {
+          "dbms": "cassandra",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 0,
+          "seconds": 0.00606349999725353,
+          "rows_per_second": 0.0
+        },
+        {
+          "dbms": "redis",
+          "entity": "*",
+          "phase": "write",
+          "rows": 32479,
+          "seconds": 7.238669800004573,
+          "rows_per_second": 4486.874093908729
+        },
+        {
+          "dbms": "redis",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 11528,
+          "seconds": 2.7756227999780094,
+          "rows_per_second": 4153.302098574537
+        },
+        {
+          "dbms": "neo4j",
+          "entity": "*",
+          "phase": "write",
+          "rows": 58506,
+          "seconds": 27.495741000006092,
+          "rows_per_second": 2127.8204504467453
+        },
+        {
+          "dbms": "neo4j",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 42095,
+          "seconds": 10.072400499979267,
+          "rows_per_second": 4179.242078398953
+        }
+      ]
+    },
+    {
+      "size": 65536,
+      "mode": "multi",
+      "chunk_mb": 48,
+      "batch_lines": 2048,
+      "free_memory_mb": 1192.6015625,
+      "repetition": 0,
+      "scenario": "initial",
+      "rollback": false,
+      "failure": null,
+      "journal_bytes": 0,
+      "peak_memory_mb": null,
+      "records": [
+        {
+          "dbms": "(sources)",
+          "entity": "*",
+          "phase": "infer",
+          "rows": 65536,
+          "seconds": 11.313957799997297,
+          "rows_per_second": 5792.49111217435
+        },
+        {
+          "dbms": "(all)",
+          "entity": "*",
+          "phase": "validate",
+          "rows": 65536,
+          "seconds": 18.440170800007763,
+          "rows_per_second": 3553.9800965386075
+        },
+        {
+          "dbms": "postgres",
+          "entity": "*",
+          "phase": "write",
+          "rows": 48273,
+          "seconds": 7.747365200004424,
+          "rows_per_second": 6230.892536209915
+        },
+        {
+          "dbms": "mongodb",
+          "entity": "*",
+          "phase": "write",
+          "rows": 33057,
+          "seconds": 10.776850700000068,
+          "rows_per_second": 3067.4081807591333
+        },
+        {
+          "dbms": "cassandra",
+          "entity": "*",
+          "phase": "write",
+          "rows": 65536,
+          "seconds": 70.34855759999482,
+          "rows_per_second": 931.5898184102189
+        },
+        {
+          "dbms": "redis",
+          "entity": "*",
+          "phase": "write",
+          "rows": 32479,
+          "seconds": 3.7765381000062916,
+          "rows_per_second": 8600.204510036821
+        },
+        {
+          "dbms": "neo4j",
+          "entity": "*",
+          "phase": "write",
+          "rows": 58506,
+          "seconds": 18.50622199999634,
+          "rows_per_second": 3161.423222957747
+        }
+      ]
+    },
+    {
+      "size": 65536,
+      "mode": "multi",
+      "chunk_mb": 48,
+      "batch_lines": 2048,
+      "free_memory_mb": 744.05078125,
+      "repetition": 0,
+      "scenario": "repeated",
+      "rollback": true,
+      "failure": null,
+      "journal_bytes": 28076307,
+      "peak_memory_mb": null,
+      "records": [
+        {
+          "dbms": "(sources)",
+          "entity": "*",
+          "phase": "infer",
+          "rows": 65536,
+          "seconds": 6.571879399998579,
+          "rows_per_second": 9972.185429941725
+        },
+        {
+          "dbms": "(all)",
+          "entity": "*",
+          "phase": "validate",
+          "rows": 65536,
+          "seconds": 17.075575399998343,
+          "rows_per_second": 3837.996580777381
+        },
+        {
+          "dbms": "postgres",
+          "entity": "*",
+          "phase": "write",
+          "rows": 48273,
+          "seconds": 11.627691399989999,
+          "rows_per_second": 4151.554968172059
+        },
+        {
+          "dbms": "postgres",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 40969,
+          "seconds": 1.752913800009992,
+          "rows_per_second": 23371.942191205562
+        },
+        {
+          "dbms": "mongodb",
+          "entity": "*",
+          "phase": "write",
+          "rows": 33057,
+          "seconds": 14.462156299996423,
+          "rows_per_second": 2285.758728800917
+        },
+        {
+          "dbms": "mongodb",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 33057,
+          "seconds": 2.988312900008168,
+          "rows_per_second": 11062.094601910545
+        },
+        {
+          "dbms": "cassandra",
+          "entity": "*",
+          "phase": "write",
+          "rows": 65536,
+          "seconds": 161.83393420001084,
+          "rows_per_second": 404.9583316624061
+        },
+        {
+          "dbms": "cassandra",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 65536,
+          "seconds": 102.30212090005807,
+          "rows_per_second": 640.6123296703108
+        },
+        {
+          "dbms": "redis",
+          "entity": "*",
+          "phase": "write",
+          "rows": 32479,
+          "seconds": 4.076563700000406,
+          "rows_per_second": 7967.249475335505
+        },
+        {
+          "dbms": "redis",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 11528,
+          "seconds": 1.6102219999738736,
+          "rows_per_second": 7159.261269680234
+        },
+        {
+          "dbms": "neo4j",
+          "entity": "*",
+          "phase": "write",
+          "rows": 58506,
+          "seconds": 25.512587199991685,
+          "rows_per_second": 2293.2209713336742
+        },
+        {
+          "dbms": "neo4j",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 42095,
+          "seconds": 9.032475599989993,
+          "rows_per_second": 4660.405614607654
+        }
+      ]
+    },
+    {
+      "size": 65536,
+      "mode": "multi",
+      "chunk_mb": 48,
+      "batch_lines": 2048,
+      "free_memory_mb": 1076.1484375,
+      "repetition": 0,
+      "scenario": "repeated",
+      "rollback": false,
+      "failure": null,
+      "journal_bytes": 0,
+      "peak_memory_mb": null,
+      "records": [
+        {
+          "dbms": "(sources)",
+          "entity": "*",
+          "phase": "infer",
+          "rows": 65536,
+          "seconds": 7.338949500001036,
+          "rows_per_second": 8929.888398876536
+        },
+        {
+          "dbms": "(all)",
+          "entity": "*",
+          "phase": "validate",
+          "rows": 65536,
+          "seconds": 22.07601349998731,
+          "rows_per_second": 2968.6519262201787
+        },
+        {
+          "dbms": "postgres",
+          "entity": "*",
+          "phase": "write",
+          "rows": 48273,
+          "seconds": 9.450968899996951,
+          "rows_per_second": 5107.730277264543
+        },
+        {
+          "dbms": "mongodb",
+          "entity": "*",
+          "phase": "write",
+          "rows": 33057,
+          "seconds": 16.000184200005606,
+          "rows_per_second": 2066.038714728573
+        },
+        {
+          "dbms": "cassandra",
+          "entity": "*",
+          "phase": "write",
+          "rows": 65536,
+          "seconds": 65.12156650000543,
+          "rows_per_second": 1006.3639977087242
+        },
+        {
+          "dbms": "redis",
+          "entity": "*",
+          "phase": "write",
+          "rows": 32479,
+          "seconds": 4.996142700008932,
+          "rows_per_second": 6500.815118819953
+        },
+        {
+          "dbms": "neo4j",
+          "entity": "*",
+          "phase": "write",
+          "rows": 58506,
+          "seconds": 22.575971400001436,
+          "rows_per_second": 2591.516394284424
+        }
+      ]
+    },
+    {
+      "size": 65536,
+      "mode": "combined",
+      "chunk_mb": 141,
+      "batch_lines": 2048,
+      "free_memory_mb": 801.12890625,
+      "repetition": 0,
+      "scenario": "initial",
+      "rollback": true,
+      "failure": null,
+      "journal_bytes": 6245330,
+      "peak_memory_mb": null,
+      "records": [
+        {
+          "dbms": "(sources)",
+          "entity": "*",
+          "phase": "infer",
+          "rows": 65536,
+          "seconds": 20.7097263,
+          "rows_per_second": 3164.5034343114426
+        },
+        {
+          "dbms": "(all)",
+          "entity": "*",
+          "phase": "validate",
+          "rows": 65536,
+          "seconds": 56.591525800000056,
+          "rows_per_second": 1158.0532433709348
+        },
+        {
+          "dbms": "postgres",
+          "entity": "*",
+          "phase": "write",
+          "rows": 48273,
+          "seconds": 19.851153400000044,
+          "rows_per_second": 2431.7478701262717
+        },
+        {
+          "dbms": "postgres",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 40969,
+          "seconds": 1.6551463999999214,
+          "rows_per_second": 24752.49319335253
+        },
+        {
+          "dbms": "mongodb",
+          "entity": "*",
+          "phase": "write",
+          "rows": 33057,
+          "seconds": 16.987812500000018,
+          "rows_per_second": 1945.9244679089768
+        },
+        {
+          "dbms": "mongodb",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 33057,
+          "seconds": 2.4377512999998316,
+          "rows_per_second": 13560.448106417698
+        },
+        {
+          "dbms": "cassandra",
+          "entity": "*",
+          "phase": "write",
+          "rows": 65536,
+          "seconds": 92.20247519999998,
+          "rows_per_second": 710.7835213517133
+        },
+        {
+          "dbms": "cassandra",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 0,
+          "seconds": 0.012351700000067467,
+          "rows_per_second": 0.0
+        },
+        {
+          "dbms": "redis",
+          "entity": "*",
+          "phase": "write",
+          "rows": 32479,
+          "seconds": 20.400468300000057,
+          "rows_per_second": 1592.071295735888
+        },
+        {
+          "dbms": "redis",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 11528,
+          "seconds": 8.458589300000199,
+          "rows_per_second": 1362.8750127399765
+        },
+        {
+          "dbms": "neo4j",
+          "entity": "*",
+          "phase": "write",
+          "rows": 58506,
+          "seconds": 57.20223320000002,
+          "rows_per_second": 1022.792236020603
+        },
+        {
+          "dbms": "neo4j",
+          "entity": "*",
+          "phase": "journal",
+          "rows": 42095,
+          "seconds": 15.735975099999905,
+          "rows_per_second": 2675.0804911988107
+        }
+      ]
+    }
+  ]
+}

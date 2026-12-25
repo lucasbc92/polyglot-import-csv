@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Dict
+import re
+from typing import Any, Dict, Optional
 
 import pandas as pd
 
 from polyglotimportcsv.entity_utils import (
     flat_leaf_columns,
+    is_empty_reference,
+    iter_column_tree,
     is_column_branch,
     is_column_spec,
     resolve_csv_column,
@@ -70,29 +73,80 @@ def _build_document_from_columns(row: pd.Series, columns: Dict[str, Any]) -> Dic
 
 
 def mongo_document_from_row(row: pd.Series, entity_cfg: Dict[str, Any]) -> Dict[str, Any]:
-    """Build one BSON-ready dict from a CSV row (recursive columns)."""
+    """Build one BSON-ready dict from a CSV row (recursive columns; an array is skipped)."""
     return _build_document_from_columns(row, entity_cfg.get("columns") or {})
 
 
+def mongo_item_from_row(row: pd.Series, template: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The array item of a row, built from the item template like a document.
+
+    ``None`` when every leaf of the template is empty (null or ``""``): such a row
+    adds no item, the shape of a LEFT JOIN export of a parent with no children.
+    """
+    if all(is_empty_reference(_row_cell(row, fk, spec)) for _, fk, spec in iter_column_tree(template)):
+        return None
+    return _build_document_from_columns(row, template)
+
+
 def redis_payload_from_row(row: pd.Series, entity_cfg: Dict[str, Any]) -> tuple[str, str]:
-    """Return (redis_key, redis_value_json) for a row; key column must be marked is_key."""
-    csv_columns = row.index
-    key_entries = [
-        (fk, sp)
-        for fk, _, sp in flat_leaf_columns(entity_cfg)
-        if sp.get("is_key")
-    ]
-    if len(key_entries) != 1:
-        raise ValueError("Redis entity requires exactly one is_key column for the key name")
-    key_field, key_spec = key_entries[0]
-    key_src = resolve_csv_column(key_field, key_spec, csv_columns)
-    key_val = row[key_src]
-    if pd.isna(key_val):
-        raise ValueError("Redis key column value is null")
+    """Return (redis_key, redis_value_json) for a row.
+
+    The key comes from ``_redis_key``; the value holds every other column.
+    """
+    key = _redis_key(row, entity_cfg)
     payload: Dict[str, Any] = {}
     for field_key, _, spec in flat_leaf_columns(entity_cfg):
         if spec.get("is_key"):
             continue
         name = target_field_name(field_key, spec)
         payload[name] = _row_cell(row, field_key, spec)
-    return str(key_val), json.dumps(payload, default=str)
+    return key, json.dumps(payload, default=str)
+
+
+def redis_hash_from_row(row: pd.Series, entity_cfg: Dict[str, Any]) -> tuple[str, Dict[str, str]]:
+    """Return (redis_key, fields) for a row of a ``value_type: hash`` entity.
+
+    One field per non-key column, holding ``_hash_text`` of the cell; a null cell
+    leaves its field out (a hash cannot hold a null).
+    """
+    key = _redis_key(row, entity_cfg)
+    fields: Dict[str, str] = {}
+    for field_key, _, spec in flat_leaf_columns(entity_cfg):
+        if spec.get("is_key"):
+            continue
+        value = _row_cell(row, field_key, spec)
+        if value is not None:
+            fields[target_field_name(field_key, spec)] = _hash_text(value)
+    return key, fields
+
+
+def _hash_text(value: Any) -> str:
+    """The text the JSON value would show, without the JSON quotes."""
+    if isinstance(value, str):
+        return value
+    text = json.dumps(value, default=str)
+    return json.loads(text) if text.startswith('"') else text
+
+
+def _redis_key(row: pd.Series, entity_cfg: Dict[str, Any]) -> str:
+    """The Redis key of a row.
+
+    Built from every ``is_key`` column, in mapping order: through ``key_template``
+    (each ``{name}`` replaced by the part whose target name is ``name``), else the
+    bare value of a single part, else the parts joined by ``:``. An empty part
+    raises ``ValueError``.
+    """
+    parts: Dict[str, Any] = {}
+    for field_key, _, spec in flat_leaf_columns(entity_cfg):
+        if not spec.get("is_key"):
+            continue
+        value = row[resolve_csv_column(field_key, spec, row.index)]
+        if value is None or (not isinstance(value, str) and pd.isna(value)) or value == "":
+            raise ValueError("Redis key column value is null")
+        parts[target_field_name(field_key, spec)] = value
+    if not parts:
+        raise ValueError("Redis entity requires at least one is_key column for the key name")
+    template = entity_cfg.get("key_template")
+    if template:
+        return re.sub(r"\{([^{}]+)\}", lambda m: str(parts[m.group(1)]), template)
+    return ":".join(str(v) for v in parts.values())

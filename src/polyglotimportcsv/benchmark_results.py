@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Dict, List, Tuple
 
 from polyglotimportcsv.benchmark_io import check_csv_header, write_json_and_csv
+from polyglotimportcsv.metrics import CHECK_PHASE
 
 _RESULT_FIELDS = (
     "timestamp", "size", "mode", "chunk_mb", "batch_lines", "scenario", "rollback",
@@ -35,6 +36,8 @@ def median_results(labeled_runs: List[Dict[str, object]]) -> List[Dict[str, obje
     order: List[Tuple] = []
     for run in labeled_runs:
         for rec in run["records"]:
+            if rec["phase"] == CHECK_PHASE:
+                continue  # measured on its own (benchmarks/v6): totals stay comparable with v5
             key = (run["size"], run["mode"], run["chunk_mb"], run["batch_lines"],
                    run.get("scenario", "initial"), run.get("rollback", False),
                    run.get("failure"), rec["dbms"], rec["entity"], rec["phase"])

@@ -7,6 +7,7 @@ preflight: it binds every entity to header-only sources and runs
 
 from __future__ import annotations
 
+import re
 from typing import Any, Collection, Dict, List, Sequence, Set, Tuple
 
 import pandas as pd
@@ -15,10 +16,14 @@ from polyglotimportcsv.business_exception import MappingError
 from polyglotimportcsv.entity_utils import (
     FLAT_DBMS,
     entity_has_nested_branches,
+    is_column_array,
+    is_column_branch,
+    is_column_spec,
     iter_leaf_columns,
     resolve_csv_column,
     target_field_name,
 )
+from polyglotimportcsv.reporting import warn
 from polyglotimportcsv.mapping_resolver import (
     BoundEntity,
     bind_entity_source,
@@ -75,6 +80,101 @@ def _check_endpoints_have_no_each(
             )
 
 
+def _validate_key_template(ename: str, dbms: str, cfg: Dict[str, Any]) -> None:
+    """``key_template`` is Redis-only and names exactly the entity's is_key columns."""
+    if dbms != "redis":
+        raise MappingError(
+            f"Entity '{ename}' in '{dbms}': key_template is only valid for Redis entities."
+        )
+    names = re.findall(r"\{([^{}]+)\}", cfg["key_template"])
+    keys = [target_field_name(fk, spec) for fk, spec in _key_leaves(cfg)]
+    for name in names:
+        if name not in keys:
+            raise MappingError(
+                f"Entity '{ename}' in 'redis': key_template names '{name}', which is not an "
+                f"is_key column (is_key: {', '.join(keys)})."
+            )
+    missing = [k for k in keys if k not in names]
+    if missing:
+        raise MappingError(
+            f"Entity '{ename}' in 'redis': key_template must use every is_key column; "
+            f"missing: {', '.join(missing)}."
+        )
+
+
+def _find_arrays(
+    columns: Dict[str, Any], prefix: Tuple[str, ...] = (), in_item: bool = False
+):
+    """``(path, in_item)`` of every array in ``columns``, groups and item templates included."""
+    for key, node in (columns or {}).items():
+        path = prefix + (key,)
+        if is_column_array(node):
+            yield path, in_item
+            yield from _find_arrays(node[0], path, True)
+        elif is_column_branch(node):
+            yield from _find_arrays(node, path, in_item)
+
+
+def _validate_arrays(ename: str, dbms: str, cfg: Dict[str, Any]) -> None:
+    """Arrays of subdocuments: MongoDB only, one per entity, top-level, not nested."""
+    found = list(_find_arrays(cfg.get("columns") or {}))
+    if not found:
+        return
+    if dbms != "mongodb":
+        raise MappingError(
+            f"Entity '{ename}' in '{dbms}' uses an array of subdocuments "
+            f"('{'.'.join(found[0][0])}'); only MongoDB supports arrays."
+        )
+    outer = [path for path, in_item in found if not in_item]
+    for path in outer:
+        if len(path) > 1:
+            raise MappingError(
+                f"Entity '{ename}' in 'mongodb': array '{'.'.join(path)}' must be a top-level "
+                "field, not inside a group."
+            )
+    if len(outer) > 1:
+        raise MappingError(
+            f"Entity '{ename}' in 'mongodb' has more than one array "
+            f"({', '.join(p[0] for p in outer)}); at most one is allowed."
+        )
+    if len(found) > len(outer):
+        raise MappingError(
+            f"Entity '{ename}' in 'mongodb': array '{outer[0][0]}' has an array inside its "
+            "items; nested arrays are not supported."
+        )
+    name = outer[0][0]
+    for key, node in (cfg.get("columns") or {}).items():
+        if is_column_spec(node) and target_field_name(key, node) == name:
+            raise MappingError(
+                f"Entity '{ename}' in 'mongodb': field '{key}' is written as '{name}', the name "
+                "of the array; rename one of them."
+            )
+
+
+def _validate_value_type(ename: str, dbms: str, cfg: Dict[str, Any]) -> None:
+    """``value_type`` is Redis-only, and a hash needs a field besides the key."""
+    if dbms != "redis":
+        raise MappingError(
+            f"Entity '{ename}' in '{dbms}': value_type is only valid for Redis entities."
+        )
+    if cfg["value_type"] == "hash" and all(
+        spec.get("is_key") for _, _, spec in iter_leaf_columns(cfg)
+    ):
+        raise MappingError(
+            f"Entity '{ename}' in 'redis': a hash needs at least one non-key column."
+        )
+
+
+def _warn_redis_collisions(bound: Dict[str, BoundEntity]) -> None:
+    """Two or more Redis entities without key_template may write the same keys."""
+    bare = [ename for ename, be in bound.items() if "key_template" not in be.cfg]
+    if len(bare) >= 2:
+        warn(
+            f"Redis entities {', '.join(bare)} have no key_template: their keys are the bare "
+            "key values and can overwrite each other in the same database."
+        )
+
+
 def validate_dbms_entities(
     dbms: str, dbms_cfg: Dict[str, Any], bound: Dict[str, BoundEntity]
 ) -> None:
@@ -82,6 +182,7 @@ def validate_dbms_entities(
     for ename, be in bound.items():
         cols = list(be.df.columns)
         colset = set(cols)
+        _validate_arrays(ename, dbms, be.cfg)
         if dbms in FLAT_DBMS and entity_has_nested_branches(be.cfg):
             raise MappingError(
                 f"Entity '{ename}' in '{dbms}' uses nested columns; "
@@ -97,14 +198,14 @@ def validate_dbms_entities(
                     f"Entity '{ename}' in '{dbms}' references unknown column: {resolved}"
                 )
         _validate_filters(ename, dbms, be.cfg.get("filters") or [], colset)
-        if dbms in ("redis", "neo4j") and len(_key_leaves(be.cfg)) != 1:
-            raise MappingError(
-                f"Entity '{ename}' in '{dbms}' must have exactly one is_key column."
-            )
-        if dbms in ("postgres", "mongodb") and not _key_leaves(be.cfg):
+        if dbms in ("postgres", "mongodb", "redis", "neo4j") and not _key_leaves(be.cfg):
             raise MappingError(
                 f"Entity '{ename}' in '{dbms}' must have at least one is_key column."
             )
+        if "key_template" in be.cfg:
+            _validate_key_template(ename, dbms, be.cfg)
+        if "value_type" in be.cfg:
+            _validate_value_type(ename, dbms, be.cfg)
         if dbms == "mongodb":
             for path, field_key, spec in iter_leaf_columns(be.cfg):
                 if spec.get("is_key") and path:
@@ -116,6 +217,19 @@ def validate_dbms_entities(
             raise MappingError(
                 f"Entity '{ename}' in 'cassandra' must declare a non-empty cassandra_partition."
             )
+        if dbms == "cassandra":
+            top = {resolve_csv_column(fk, spec, cols)
+                   for path, fk, spec in iter_leaf_columns(be.cfg) if not path}
+            nested = {resolve_csv_column(fk, spec, cols)
+                      for path, fk, spec in iter_leaf_columns(be.cfg) if path}
+            for key in list(be.cfg.get("cassandra_partition") or []) + list(
+                be.cfg.get("cassandra_cluster") or []
+            ):
+                if key in nested and key not in top:
+                    raise MappingError(
+                        f"Cassandra key column '{key}' of entity '{ename}' must be a "
+                        f"top-level column, not inside a group."
+                    )
         for pk in be.cfg.get("cassandra_partition") or []:
             if pk not in colset:
                 raise MappingError(
@@ -126,6 +240,9 @@ def validate_dbms_entities(
                 raise MappingError(
                     f"Cassandra cluster column '{ck}' not in source (entity {ename})."
                 )
+
+    if dbms == "redis":
+        _warn_redis_collisions(bound)
 
     if dbms == "postgres":
         for rname, rspec in (dbms_cfg.get("relationships") or {}).items():
@@ -166,16 +283,16 @@ def validate_dbms_entities(
             colset = set(cols)
             # Both endpoint keys are read from the `from` entity's source rows.
             for end in ("from", "to"):
-                key_field, key_spec = _key_leaves(bound[rspec[end]].cfg)[0]
-                try:
-                    key_col = resolve_csv_column(key_field, key_spec, cols)
-                except ValueError as e:
-                    raise MappingError(f"Neo4j relationship '{rname}': {e}") from e
-                if key_col not in colset:
-                    raise MappingError(
-                        f"Neo4j relationship '{rname}': key column '{key_col}' of entity "
-                        f"'{rspec[end]}' not in the source of '{rspec['from']}'."
-                    )
+                for key_field, key_spec in _key_leaves(bound[rspec[end]].cfg):
+                    try:
+                        key_col = resolve_csv_column(key_field, key_spec, cols)
+                    except ValueError as e:
+                        raise MappingError(f"Neo4j relationship '{rname}': {e}") from e
+                    if key_col not in colset:
+                        raise MappingError(
+                            f"Neo4j relationship '{rname}': key column '{key_col}' of entity "
+                            f"'{rspec[end]}' not in the source of '{rspec['from']}'."
+                        )
             for field_key, spec in (rspec.get("columns") or {}).items():
                 try:
                     resolved = resolve_csv_column(field_key, spec, cols)

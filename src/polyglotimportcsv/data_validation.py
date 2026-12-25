@@ -40,14 +40,17 @@ from polyglotimportcsv.entity_utils import (
     target_field_name,
 )
 from polyglotimportcsv.import_plan import ImportPlan
-from polyglotimportcsv.importers.cassandra_importer import _cassandra_column_plan
+from polyglotimportcsv.importers.cassandra_importer import (
+    _cassandra_column_plan,
+    cassandra_leaf_types,
+)
 from polyglotimportcsv.importers.neo4j_importer import _rel_rows_for_batch
 from polyglotimportcsv.reporting import print_rich
 from polyglotimportcsv.row_shaping import cell_scalar
 from polyglotimportcsv.schema_generator import postgres_column_type
 from polyglotimportcsv.sinks.neo4j_sink import (
     RelationshipColumns,
-    node_key_column,
+    node_key_columns,
     relationship_columns,
 )
 from polyglotimportcsv.stream_binding import EntityBinding
@@ -99,6 +102,8 @@ class ValidationReport:
 
     def __init__(self) -> None:
         self._groups: Dict[Tuple[str, str, str], ProblemGroup] = {}
+        #: dbms -> partition name -> binding: every table the write will prepare.
+        self.partitions: Dict[str, Dict[str, EntityBinding]] = {}
 
     def add(self, rule: str, where: str, detail: str, example: Example) -> None:
         """Count one occurrence; keep it as an example while the group has fewer than
@@ -278,8 +283,8 @@ def check_rows(
                               file_label, raw, cast, col,
                               lambda v, t=db_type: postgres_value_problem(t, v))
     elif dbms == "cassandra":
-        cql_by_src = _cassandra_column_plan(binding.cfg, binding.kinds, columns)[3]
-        for col, cql in cql_by_src.items():
+        plan = _cassandra_column_plan(binding.cfg, binding.kinds, columns)
+        for col, cql in cassandra_leaf_types(plan[1], plan[3]).items():
             _check_values(report, where, f"column '{col}' does not fit CQL {cql}",
                           file_label, raw, cast, col,
                           lambda v, t=cql: cassandra_value_problem(t, v))
@@ -336,7 +341,8 @@ class CheckingSink:
         """Nothing to create."""
 
     def ensure_partition(self, partition_name: str, binding: EntityBinding) -> None:
-        """Nothing to create."""
+        """Nothing to create: record the partition for the target schema check."""
+        self.report.partitions.setdefault(self.dbms, {})[partition_name] = binding
 
     def write_batch(self, partition_name: str, binding: EntityBinding, batch: pd.DataFrame) -> int:
         return len(batch)
@@ -393,7 +399,7 @@ class CheckingSink:
 
 def _edge_rows(cast: pd.DataFrame, cols: RelationshipColumns) -> np.ndarray:
     """Mask of the relationship rows with both endpoints set: those that become edges."""
-    ends = cast[[cols.from_src, cols.to_src]].map(is_empty_reference)
+    ends = cast[cols.from_srcs + cols.to_srcs].map(is_empty_reference)
     return ~ends.any(axis=1).to_numpy(dtype=bool)
 
 
@@ -421,8 +427,10 @@ class Neo4jCheckingSink(CheckingSink):
         columns = list(cast.columns)
         keys = self._node_keys.get(partition)
         if keys is not None:
-            col = node_key_column(binding.cfg, columns)
-            keys.update(v for v in map(_reference, cast[col]) if v is not None)
+            key_cols = node_key_columns(binding.cfg, columns)
+            for parts in zip(*(map(_reference, cast[c]) for c in key_cols)):
+                if None not in parts:
+                    keys.add(parts)
         # A relationship's properties come from its `from` entity's rows, the same rows
         # as here (an entity a relationship links has no `each` split): they are checked
         # now, while the raw text is at hand to tell an empty cell from a failed cast,
@@ -448,13 +456,18 @@ class Neo4jCheckingSink(CheckingSink):
         where, file_label = f"{self.dbms} · {rname}", self._file_label(source)
         rel_type = rspec.get("type") or rname
         detail = f"({rspec['from']})-[:{rel_type}]->({rspec['to']}): node not found"
-        ends = ((rspec["from"], cols.from_src), (rspec["to"], cols.to_src))
-        for idx, a, b in zip(edges.index, edges[cols.from_src], edges[cols.to_src]):
-            for (entity, col), value in zip(ends, (cell_scalar(a), cell_scalar(b))):
-                if value not in self._node_keys[entity]:
+        ends = ((rspec["from"], cols.from_srcs), (rspec["to"], cols.to_srcs))
+        n_from = len(cols.from_srcs)
+        # Column-wise: one zip over the endpoint columns, not a lookup per cell.
+        for idx, *values in zip(edges.index, *(edges[c] for c in cols.from_srcs + cols.to_srcs)):
+            for (entity, srcs), raw in zip(ends, (values[:n_from], values[n_from:])):
+                parts = tuple(map(cell_scalar, raw))
+                if parts not in self._node_keys[entity]:
                     self.report.add(
                         "dangling_reference", where, detail,
-                        Example(file_label, _line(idx), col, value, f"no {entity} with this key"),
+                        Example(file_label, _line(idx), ", ".join(srcs),
+                                parts[0] if len(parts) == 1 else parts,
+                                f"no {entity} with this key"),
                     )
                     break
         for col in dict.fromkeys(cols.merge_src):
@@ -469,7 +482,8 @@ class Neo4jCheckingSink(CheckingSink):
         """The count ``Neo4jSink.write_relationships`` returns for the same rows."""
         cols = relationship_columns(rspec, from_binding, to_binding, list(batch.columns))
         return len(_rel_rows_for_batch(
-            batch, cols.from_src, cols.to_src, rspec.get("columns") or {}, cols.merge_keys
+            batch, cols.from_srcs, cols.to_srcs, cols.from_keys, cols.to_keys,
+            rspec.get("columns") or {}, cols.merge_keys,
         ))
 
 

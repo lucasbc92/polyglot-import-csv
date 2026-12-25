@@ -1,8 +1,20 @@
 """Tests for row shaping from entity config."""
 
-import pandas as pd
+import json
+from decimal import Decimal
 
-from polyglotimportcsv.row_shaping import flatten_entity_dataframe, mongo_document_from_row
+import pandas as pd
+import pytest
+
+from polyglotimportcsv.mapping_resolver import expand_entity_columns
+from polyglotimportcsv.row_shaping import (
+    flatten_entity_dataframe,
+    mongo_document_from_row,
+    mongo_item_from_row,
+    redis_hash_from_row,
+    redis_payload_from_row,
+)
+from polyglotimportcsv.sources import SourceData
 
 
 def test_mongo_document_nested_columns():
@@ -74,3 +86,118 @@ def test_flatten_entity_dataframe_duplicate_csv_column_mapping():
     assert flat.iloc[0]["category_id_1"] == "1"
     assert flat.iloc[0]["category_id_2"] == "1"
     assert flat.iloc[0]["category_name"] == "Books"
+
+
+# -- Redis keys -----------------------------------------------------------------------
+
+ROW = pd.Series({"cpf": "111", "nome": "Ana", "rua": "X", "n": 10, "cidade": "F"})
+
+
+def test_redis_single_key_unchanged():
+    cfg = {"columns": {"cpf": {"is_key": True}, "nome": {}}}
+    assert redis_payload_from_row(ROW, cfg) == ("111", '{"nome": "Ana"}')
+
+
+def test_redis_composite_key_joined_by_colon():
+    cfg = {"columns": {"rua": {"is_key": True}, "n": {"is_key": True},
+                       "cidade": {"is_key": True}, "nome": {}}}
+    assert redis_payload_from_row(ROW, cfg) == ("X:10:F", '{"nome": "Ana"}')
+
+
+def test_redis_key_template():
+    cfg = {"key_template": "pessoa:{cpf}", "columns": {"cpf": {"is_key": True}, "nome": {}}}
+    assert redis_payload_from_row(ROW, cfg)[0] == "pessoa:111"
+
+
+def test_redis_key_template_by_target_name():
+    cfg = {"key_template": "p:{doc}", "columns": {"cpf": {"is_key": True, "schema_column": "doc"}}}
+    assert redis_payload_from_row(ROW, cfg)[0] == "p:111"
+
+
+def test_redis_falsy_key_part_is_kept():
+    row = pd.Series({"a": 0, "b": False, "v": "x"})
+    cfg = {"columns": {"a": {"is_key": True}, "b": {"is_key": True}, "v": {}}}
+    assert redis_payload_from_row(row, cfg)[0] == "0:False"
+
+
+@pytest.mark.parametrize("empty", [None, "", float("nan")])
+def test_redis_one_empty_part_drops_the_row(empty):
+    row = pd.Series({"rua": "X", "n": empty, "nome": "Ana"})
+    cfg = {"columns": {"rua": {"is_key": True}, "n": {"is_key": True}, "nome": {}}}
+    with pytest.raises(ValueError):
+        redis_payload_from_row(row, cfg)
+
+
+def test_redis_auto_map_spread_with_template():
+    df = pd.DataFrame({"cpf": ["111"], "nome": ["Ana"], "dn": ["1990-01-01"],
+                       "rua": ["X"], "n": ["10"], "cidade": ["F"]})
+    src = SourceData(name="pessoas", df=df, kinds={c: "string" for c in df}, file_header=list(df))
+    cfg = {"auto_map": True, "key_template": "pessoa:{cpf}", "columns": {"cpf": {"is_key": True}}}
+    cfg = {**cfg, "columns": expand_entity_columns("pessoa", cfg, src)}
+    key, value = redis_payload_from_row(df.iloc[0], cfg)
+    assert key == "pessoa:111"
+    assert json.loads(value) == {"nome": "Ana", "dn": "1990-01-01", "rua": "X", "n": "10", "cidade": "F"}
+
+
+# -- Redis hashes ---------------------------------------------------------------------
+
+
+def test_redis_hash_fields_as_text():
+    cfg = {"value_type": "hash", "columns": {"cpf": {"is_key": True}, "nome": {}, "n": {}}}
+    assert redis_hash_from_row(ROW, cfg) == ("111", {"nome": "Ana", "n": "10"})
+
+
+def test_redis_hash_key_built_like_json():
+    cfg = {"value_type": "hash", "key_template": "pessoa:{cpf}",
+           "columns": {"cpf": {"is_key": True}, "nome": {"schema_column": "name"}}}
+    assert redis_hash_from_row(ROW, cfg) == ("pessoa:111", {"name": "Ana"})
+
+
+@pytest.mark.parametrize("empty", [None, float("nan")])
+def test_redis_hash_leaves_null_fields_out(empty):
+    row = pd.Series({"cpf": "1", "nome": empty, "rua": ""})
+    cfg = {"value_type": "hash", "columns": {"cpf": {"is_key": True}, "nome": {}, "rua": {}}}
+    assert redis_hash_from_row(row, cfg) == ("1", {"rua": ""})
+
+
+def test_redis_hash_empty_key_part_drops_the_row():
+    row = pd.Series({"cpf": "", "nome": "Ana"})
+    with pytest.raises(ValueError):
+        redis_hash_from_row(row, {"columns": {"cpf": {"is_key": True}, "nome": {}}})
+
+
+@pytest.mark.parametrize("value, text", [
+    (10, "10"), (1.5, "1.5"), (True, "true"), ("Ana \"A\" ção", "Ana \"A\" ção"),
+    (pd.Timestamp("1990-01-02"), "1990-01-02 00:00:00"), (Decimal("2.50"), "2.50"),
+])
+def test_redis_hash_field_text_matches_json(value, text):
+    row = pd.Series({"k": "1", "v": value})
+    cfg = {"columns": {"k": {"is_key": True}, "v": {}}}
+    assert redis_hash_from_row(row, cfg)[1] == {"v": text}
+    shown = json.loads(redis_payload_from_row(row, cfg)[1])["v"]
+    assert text == (shown if isinstance(shown, str) else json.dumps(shown))
+
+
+# -- MongoDB array items --------------------------------------------------------------
+
+TEMPLATE = {"product_id": {}, "produto": {"nome": {"csv_column": "pname"}}, "qty": {}}
+
+
+def test_mongo_item_from_row_follows_the_template():
+    row = pd.Series({"order_number": 1, "product_id": "p1", "pname": "Lápis", "qty": 2})
+    assert mongo_item_from_row(row, TEMPLATE) == {"product_id": "p1", "produto": {"nome": "Lápis"}, "qty": 2}
+
+
+def test_mongo_item_all_empty_is_none():
+    row = pd.Series({"order_number": 1, "product_id": "", "pname": None, "qty": float("nan")})
+    assert mongo_item_from_row(row, TEMPLATE) is None
+
+
+def test_mongo_item_partly_empty_is_kept():
+    row = pd.Series({"product_id": "", "pname": None, "qty": 3})
+    assert mongo_item_from_row(row, TEMPLATE) == {"product_id": "", "produto": {"nome": None}, "qty": 3}
+
+
+def test_parent_document_skips_the_array():
+    cfg = {"columns": {"order_number": {"is_key": True}, "itens": [TEMPLATE]}}
+    assert mongo_document_from_row(pd.Series({"order_number": 1, "product_id": "p1"}), cfg) == {"order_number": 1}

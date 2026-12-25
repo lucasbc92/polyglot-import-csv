@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import time
 
-from typing import Any, Callable, Dict, List, Tuple
+from dataclasses import dataclass
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple, Union
 
 import pandas as pd
 
@@ -23,6 +25,8 @@ except Exception:  # pragma: no cover - driver/reactor may be unavailable
 from polyglotimportcsv.business_exception import ImportExecutionError
 from polyglotimportcsv.entity_utils import (
     flat_leaf_columns,
+    is_column_branch,
+    is_column_spec,
     resolve_csv_column,
     target_field_name,
 )
@@ -103,44 +107,160 @@ def _primary_key_clause(part_db: List[str], clust_db: List[str]) -> str:
     return "PRIMARY KEY ((" + inner + "))"
 
 
-def _cassandra_keyspace_ddl(keyspace: str) -> str:
-    """CREATE KEYSPACE DDL."""
-    return (
-        f"CREATE KEYSPACE IF NOT EXISTS {keyspace} "
-        "WITH replication = {'class': 'SimpleStrategy', 'replication_factor': 1};"
+#: Replication used when the DBMS config has no ``cassandra.replication`` block.
+DEFAULT_REPLICATION = {"class": "SimpleStrategy", "replication_factor": 1}
+
+
+def _cassandra_keyspace_ddl(keyspace: str, replication: Optional[Dict[str, Any]] = None) -> str:
+    """CREATE KEYSPACE DDL, with the configured replication map (class quoted, numbers bare)."""
+    entries = ", ".join(
+        f"'{k}': '{v}'" if k == "class" else f"'{k}': {v}"
+        for k, v in (replication or DEFAULT_REPLICATION).items()
     )
+    return f"CREATE KEYSPACE IF NOT EXISTS {keyspace} WITH replication = {{{entries}}};"
+
+
+def replication_matches(found: Mapping[str, str], wanted: Mapping[str, Any]) -> bool:
+    """Whether a keyspace's replication (as system_schema stores it) equals the configured one.
+
+    The class compares by its last dotted part (``SimpleStrategy`` or the fully
+    qualified name); every other value as an integer.
+    """
+    if set(found) != set(wanted):
+        return False
+    for key, value in wanted.items():
+        have = found[key]
+        if key == "class":
+            if str(have).rsplit(".", 1)[-1] != str(value).rsplit(".", 1)[-1]:
+                return False
+        else:
+            try:
+                if str(int(have)) != str(int(value)):
+                    return False
+            except (TypeError, ValueError):
+                return False
+    return True
+
+
+@dataclass(frozen=True)
+class GroupRef:
+    """A group of columns stored as one frozen UDT column.
+
+    ``members`` holds the source column of each field, or the inner group;
+    ``fields`` the field names and ``cql`` their CQL types, in the same order.
+    """
+
+    column: str
+    udt: str
+    members: Tuple[Union[str, "GroupRef"], ...]
+    fields: Tuple[str, ...]
+    cql: Tuple[str, ...]
+
+
+def _udt_name(entity: str, path: Tuple[str, ...]) -> str:
+    return re.sub(r"[^A-Za-z0-9_]", "_", "_".join((entity,) + path))
+
+
+def _group_ref(
+    entity: str, path: Tuple[str, ...], node: Dict[str, Any],
+    kinds: Dict[str, str], csv_columns: List[str],
+) -> GroupRef:
+    members: List[Union[str, GroupRef]] = []
+    fields: List[str] = []
+    cql: List[str] = []
+    for fk, child in node.items():
+        if is_column_spec(child):
+            src = resolve_csv_column(fk, child, csv_columns)
+            members.append(src)
+            fields.append(target_field_name(fk, child))
+            cql.append(_cassandra_type_for(child, kinds.get(src, "string")))
+        elif is_column_branch(child):
+            inner = _group_ref(entity, path + (fk,), child, kinds, csv_columns)
+            members.append(inner)
+            fields.append(fk)
+            cql.append(f'frozen<"{inner.udt}">')
+    return GroupRef(path[-1], _udt_name(entity, path), tuple(members), tuple(fields), tuple(cql))
+
+
+def cassandra_udts(ordered_src: List[Any]) -> List[GroupRef]:
+    """Every group of a column plan, inner groups before the groups that hold them."""
+    out: List[GroupRef] = []
+
+    def walk(group: GroupRef) -> None:
+        for m in group.members:
+            if isinstance(m, GroupRef):
+                walk(m)
+        if all(g.udt != group.udt for g in out):
+            out.append(group)
+
+    for s in ordered_src:
+        if isinstance(s, GroupRef):
+            walk(s)
+    return out
+
+
+def cassandra_leaf_types(ordered_src: List[Any], cql_by_src: Dict[Any, str]) -> Dict[str, str]:
+    """Source column -> CQL type of every mapped leaf, inside groups or not."""
+    out: Dict[str, str] = {}
+
+    def walk(group: GroupRef) -> None:
+        for m, t in zip(group.members, group.cql):
+            if isinstance(m, GroupRef):
+                walk(m)
+            else:
+                out.setdefault(m, t)
+
+    for s in ordered_src:
+        if isinstance(s, GroupRef):
+            walk(s)
+        else:
+            out[s] = cql_by_src[s]
+    return out
+
+
+def _cassandra_type_ddl(group: GroupRef) -> str:
+    """CREATE TYPE DDL for one group."""
+    fields = ", ".join(f'"{f}" {t}' for f, t in zip(group.fields, group.cql))
+    return f'CREATE TYPE IF NOT EXISTS "{group.udt}" ({fields});'
 
 
 def _cassandra_column_plan(
-    ecfg: Dict[str, Any], kinds: Dict[str, str], csv_columns: List[str]
-) -> Tuple[Dict[str, str], List[str], List[str], Dict[str, str], str]:
+    ecfg: Dict[str, Any], kinds: Dict[str, str], csv_columns: List[str], entity: str = ""
+) -> Tuple[Dict[Any, str], List[Any], List[str], Dict[Any, str], str]:
     """Compute the column/PK plan for one entity's Cassandra table.
 
     Returns ``(pmap, ordered_src, ordered_db, cql_by_src, pk_clause)``:
     ``pmap`` maps source column -> db column name; ``ordered_src``/``ordered_db``
     are the partition+cluster+other columns in insert order (source and db
     names respectively); ``cql_by_src`` is the CQL type per source column;
-    ``pk_clause`` is the ``PRIMARY KEY`` clause.
+    ``pk_clause`` is the ``PRIMARY KEY`` clause. A group of columns appears in
+    ``ordered_src`` as a ``GroupRef`` (its UDT named ``<entity>_<path>``).
     """
-    pmap = _source_to_db_map(ecfg, csv_columns)
+    pmap: Dict[Any, str] = dict(_source_to_db_map(ecfg, csv_columns))
     part_src = ecfg.get("cassandra_partition") or []
     clust_src = ecfg.get("cassandra_cluster") or []
     part_db = [pmap[c] for c in part_src]
     clust_db = [pmap[c] for c in clust_src]
-    all_src = [
-        resolve_csv_column(fk, spec, csv_columns)
-        for fk, _, spec in flat_leaf_columns(ecfg)
-    ]
-    other_src = [s for s in all_src if s not in list(part_src) + list(clust_src)]
-    ordered_src = list(part_src) + list(clust_src) + other_src
-    ordered_db: List[str] = [pmap[s] for s in ordered_src]
     spec_by_src = {
         resolve_csv_column(fk, spec, csv_columns): spec
         for fk, _, spec in flat_leaf_columns(ecfg)
     }
+    all_src: List[Any] = []
+    for fk, node in (ecfg.get("columns") or {}).items():
+        if is_column_spec(node):
+            all_src.append(resolve_csv_column(fk, node, csv_columns))
+        elif is_column_branch(node):
+            group = _group_ref(entity, (fk,), node, kinds, csv_columns)
+            pmap[group] = group.column
+            all_src.append(group)
+    keys = list(part_src) + list(clust_src)
+    other_src = [s for s in all_src if isinstance(s, GroupRef) or s not in keys]
+    ordered_src = list(part_src) + list(clust_src) + other_src
+    ordered_db: List[str] = [pmap[s] for s in ordered_src]
     pk_clause = _primary_key_clause(part_db, clust_db)
-    cql_by_src = {
-        src: _cassandra_type_for(spec_by_src[src], kinds.get(src, "string"))
+    cql_by_src: Dict[Any, str] = {
+        src: (f'frozen<"{src.udt}">' if isinstance(src, GroupRef)
+              else _cassandra_type_for(spec_by_src[src], kinds.get(src, "string")))
         for src in ordered_src
     }
     return pmap, ordered_src, ordered_db, cql_by_src, pk_clause
@@ -188,26 +308,48 @@ def _default_cassandra_session(conn: Dict[str, Any]):
     # header fails its CRC and the connection dies (concurrent SELECTs returning
     # rows trigger it; upstream PYTHON-1337). v4 has no segments. Keep v4 until the
     # driver fixes PYTHON-1337; do not remove it before that.
-    cluster = Cluster(hosts, port=port, connect_timeout=5, protocol_version=4)
+    options: Dict[str, Any] = {}
+    if "user" in conn and "password" in conn:
+        from cassandra.auth import PlainTextAuthProvider
+        options["auth_provider"] = PlainTextAuthProvider(
+            username=conn["user"], password=conn["password"])
+    cluster = Cluster(hosts, port=port, connect_timeout=5, protocol_version=4, **options)
     cluster.connection_class = AsyncioConnection  # <-- Forces the driver to use asyncio instead of deleted asyncore
-    session = cluster.connect()
+    try:
+        session = cluster.connect()
+    except BaseException:
+        cluster.shutdown()  # no driver threads left behind
+        raise
     # Applies to every statement on this session; without it the driver's 10s
     # default governs bulk writes (see DEFAULT_REQUEST_TIMEOUT).
     session.default_timeout = _request_timeout(conn)
     return cluster, session
 
 
-def _row_values(row, ordered_src: List[str], cql_by_src: Dict[str, str]) -> List[Any]:
-    values = []
-    for src in ordered_src:
-        val = row.get(src)
-        if pd.isna(val):
-            values.append(None)
-        elif cql_by_src[src] == "text":
-            values.append(str(val))
-        else:
-            values.append(val)
-    return values
+def _cell(val, cql: str) -> Any:
+    if pd.isna(val):
+        return None
+    return str(val) if cql == "text" else val
+
+
+def _group_value(row, group: GroupRef) -> Any:
+    """The UDT value of ``group`` for one row: a tuple in field order, or None if all empty.
+
+    An empty text cell arrives as "" (sources keep it as text), so it counts as empty
+    here; inside a partly empty group it stays "", as in a flat text column.
+    """
+    values = tuple(
+        _group_value(row, m) if isinstance(m, GroupRef) else _cell(row.get(m), t)
+        for m, t in zip(group.members, group.cql)
+    )
+    return None if all(v is None or (isinstance(v, str) and v == "") for v in values) else values
+
+
+def _row_values(row, ordered_src: List[Any], cql_by_src: Dict[Any, str]) -> List[Any]:
+    return [
+        _group_value(row, src) if isinstance(src, GroupRef) else _cell(row.get(src), cql_by_src[src])
+        for src in ordered_src
+    ]
 
 
 def _execute_concurrent(

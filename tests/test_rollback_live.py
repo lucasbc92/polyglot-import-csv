@@ -8,8 +8,9 @@ after each test.
 
 WARNING: Neo4j Community has a single database, so the Neo4j targets live in the
 ``neo4j`` database itself: before and after each test the fixture DELETES every
-``User`` and ``Product`` node, every ``PURCHASED`` edge and every ``pic_*``
-constraint there. Do not run these tests against a Neo4j holding data you need.
+node and edge of ``live_state.LABELS`` / ``live_state.EDGES`` (``User``,
+``Product``, ``PURCHASED`` and the PICSV sheet's ``Pessoa``, ``Endereco``,
+``MORA_EM``) and every ``pic_*`` constraint there. Do not run these tests against a Neo4j holding data you need.
 
 ``config_v1`` is the example as is; ``config_v2`` reads the same sources with
 ``price``, ``quantity_available``, ``rating``, ``comment`` and ``order_status``

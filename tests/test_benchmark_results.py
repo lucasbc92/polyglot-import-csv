@@ -195,3 +195,12 @@ def test_journal_bytes_is_the_median_per_cell_and_old_runs_read_as_zero():
     assert br.median_results(runs)[0]["journal_bytes"] == 200
     assert br.median_results([_run(1000, "multi", 0, 0.2)])[0]["journal_bytes"] == 0
     assert "journal_bytes" in br._RESULT_FIELDS
+
+
+def test_median_results_leave_the_dbms_check_out():
+    """The check is measured on its own (benchmarks/v6): import totals stay comparable with v5."""
+    run = _run(1000, "multi", 0, 0.2)
+    run["records"].append({"dbms": "postgres", "entity": "*", "phase": "check",
+                           "rows": 0, "seconds": 4.0, "rows_per_second": None})
+    results = br.median_results([run])
+    assert [r["phase"] for r in results] == ["write"]

@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from polyglotimportcsv.business_exception import ImportExecutionError
 from polyglotimportcsv.metrics import MetricsCollector
 from polyglotimportcsv.rollback import rollback_run
 from polyglotimportcsv.undo_journal import (
@@ -268,3 +269,25 @@ def test_a_failed_rolled_back_mark_does_not_break_the_next_rollback(tmp_path):
     second = rollback_run(RunJournal.open(j.path), f2, cfgs("postgres", "mongodb"))
     assert second.ok and second.rolled_back == ["mongodb"] and "postgres" not in built2
     assert not j.path.exists()
+
+
+def test_rollback_run_uses_the_refs_it_is_given(tmp_path):
+    j = make_journal(tmp_path, [DbmsStarted("postgres"), BatchImage("postgres", img())])
+    f, built = factories("postgres")
+    result = rollback_run(j, f, cfgs("postgres"), refs=[])
+    assert built == {} and result.rolled_back == []
+    j.release()
+
+
+def test_rollback_run_turns_an_unreadable_journal_into_a_business_error(tmp_path, monkeypatch):
+    j = make_journal(tmp_path, [DbmsStarted("postgres"), BatchImage("postgres", img())])
+
+    def denied(self):
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(RunJournal, "refs", denied)
+    f, built = factories("postgres")
+    with pytest.raises(ImportExecutionError, match="cannot be read: denied"):
+        rollback_run(j, f, cfgs("postgres"))
+    assert built == {}
+    j.release()

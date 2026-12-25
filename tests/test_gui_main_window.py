@@ -557,7 +557,7 @@ def test_a_passing_check_says_so_in_the_status_bar(qtbot, window, config_files, 
     cfg, dbms = config_files
     window.config_panel.set_paths(cfg, dbms)
     _run_fake_check(qtbot, window, monkeypatch, 0)
-    qtbot.waitUntil(lambda: "All DBMSs are answering" in window.status_label.text(),
+    qtbot.waitUntil(lambda: "All DBMSs are ready" in window.status_label.text(),
                     timeout=5000)
     text = window.console_panel.log_view.toPlainText()
     assert text.startswith("Checking: polyglotimportcsv")

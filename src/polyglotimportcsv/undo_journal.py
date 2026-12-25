@@ -11,7 +11,11 @@ held belongs to a run still going on, so ``find_journals`` reports it as running
 never as pending: only a run that died or ended without finishing is rolled back.
 
 A record of ``entries.bin`` is an 8-byte big-endian size followed by
-``pickle.dumps(entry)``. Pickle keeps Decimal, timezone-aware datetime, date,
+``pickle.dumps(entry)``. Only the last record can be torn (cut short, or not
+loading as an entry, possibly followed by the zeros a crash leaves when the file
+grew but the data never reached the disk): a record that does not load with other
+bytes after it means the file was damaged, and reading the journal raises ``JournalCorruptError``
+instead of cutting it there. Pickle keeps Decimal, timezone-aware datetime, date,
 UUID and bytes values exact. It is acceptable here because the tool only reads
 files it wrote itself, in the user's own journal folder; never point it at a
 journal from an untrusted source.
@@ -36,6 +40,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlsplit, urlunsplit
 
+from .business_exception import JournalCorruptError
+
 logger = logging.getLogger(__name__)
 
 _ENV_DIR = "POLYGLOTIMPORTCSV_JOURNAL_DIR"
@@ -43,6 +49,7 @@ _HEADER = "header.json"
 _ENTRIES = "entries.bin"
 _DONE = "done"
 _LOCK = "lock"
+ROLLING_BACK = "rolling_back"  # empty marker: the holder of the lock is a ``--rollback``
 _LEN = struct.Struct(">Q")
 
 if sys.platform == "win32":
@@ -70,7 +77,7 @@ else:
 
 @dataclass(frozen=True)
 class Structure:
-    kind: str  # "schema" | "keyspace" | "table" | "collection" | "index" | "constraint" | "foreign_key"
+    kind: str  # "schema" | "keyspace" | "table" | "type" | "collection" | "index" | "constraint" | "foreign_key"
     name: str  # for table/collection, equal to BeforeImage.target
     implies_empty: bool = False  # True when its absence proves the target held no data
     parent: Optional[str] = None  # foreign_key: its table; index: its collection
@@ -163,6 +170,18 @@ def _is_locked(folder: Path) -> bool:
         return False
 
 
+def _only_zeros_left(f) -> bool:
+    """True when nothing but zero bytes follows the current position.
+
+    A crash during an append can leave the file longer than the data that reached
+    the disk, the rest reading back as zeros (NTFS, XFS): that is a torn tail too.
+    """
+    while chunk := f.read(1 << 20):
+        if chunk.count(0) != len(chunk):
+            return False
+    return True
+
+
 class RunJournal:
     def __init__(self, path: Path, header: JournalHeader):
         self.path = path
@@ -199,6 +218,41 @@ class RunJournal:
         path = Path(path)
         data = json.loads((path / _HEADER).read_text(encoding="utf-8"))
         return cls(path, JournalHeader(**data))
+
+    def try_lock(self) -> bool:
+        """Take the run's lock as ``create`` does, without blocking.
+
+        ``False`` when another handle holds it, or when the run is gone (no lock file,
+        or no header once locked: another process finished and deleted it). While
+        held, the journal counts as running for everyone else.
+        """
+        if self._lock_fh is not None:
+            return True
+        try:
+            fh = open(self.path / _LOCK, "r+b")
+        except FileNotFoundError:
+            return False
+        try:
+            _lock(fh)
+        except OSError:
+            fh.close()
+            return False
+        self._lock_fh = fh
+        if not (self.path / _HEADER).is_file():
+            self.release()
+            return False
+        return True
+
+    def exists(self) -> bool:
+        """False once the run was deleted (its header is the first thing to go)."""
+        return (self.path / _HEADER).is_file()
+
+    def mark_rolling_back(self) -> None:
+        """Tell other processes that the holder of the lock is a rollback (read only while locked)."""
+        (self.path / ROLLING_BACK).write_bytes(b"")
+
+    def is_rolling_back(self) -> bool:
+        return (self.path / ROLLING_BACK).exists()
 
     def append(self, entry: object) -> None:
         payload = pickle.dumps(entry, protocol=pickle.HIGHEST_PROTOCOL)
@@ -247,8 +301,10 @@ class RunJournal:
         """The complete records and the offset where the last one ends.
 
         The journal ends at the first record that is cut short, whose size field is
-        larger than the bytes left, or that does not load as an entry (a torn tail):
-        no buffer is allocated from an unchecked size.
+        larger than the bytes left, or that does not load as an entry with nothing but
+        zero bytes after it (a torn tail): no buffer is allocated from an unchecked
+        size. A record that does not load with other bytes after it raises
+        ``JournalCorruptError``.
         """
         out: List[EntryRef] = []
         with open(self._entries, "rb") as f:
@@ -268,6 +324,8 @@ class RunJournal:
                     entry = pickle.loads(payload)
                     ref = EntryRef(offset, type(entry).__name__, entry.dbms)
                 except Exception:
+                    if not _only_zeros_left(f):
+                        raise JournalCorruptError(self._entries, offset) from None
                     break
                 out.append(ref)
                 offset += _LEN.size + size

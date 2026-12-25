@@ -317,7 +317,7 @@ def _report(ok):
     from polyglotimportcsv.dbms_check import DOWN, UP, DbmsCheckReport, DbmsStatus
 
     status = DbmsStatus("redis", (("127.0.0.1", 6379),), UP if ok else DOWN)
-    return DbmsCheckReport((status,), (), (), False)
+    return DbmsCheckReport((status,), (), (), (), False)
 
 
 def _no_import(*a, **k):
@@ -348,6 +348,23 @@ def test_cli_check_dbms_exits_one_when_a_dbms_is_down(tmp_path, monkeypatch):
     result = CliRunner().invoke(main, ["--config", str(cfg), "--check-dbms"])
     assert result.exit_code == 1
     assert "DBMS not ready: redis (down)" in result.output
+
+
+def test_cli_check_dbms_exits_1_when_a_login_is_refused(tmp_path, monkeypatch):
+    from redis.exceptions import AuthenticationError
+
+    def refuse(dbms, entry, timeout=5.0):
+        raise AuthenticationError("invalid password")
+
+    monkeypatch.setattr("polyglotimportcsv.dbms_check.login", refuse)
+    (tmp_path / "dbms_config.json").write_text(
+        '{"version": 1, "redis": {"connection": {"host": "127.0.0.1"}}}', encoding="utf-8")
+    cfg = tmp_path / "import_config.json"
+    cfg.write_text('{"sources": {"s": "s.csv"}, "redis": {"entities": {"e": {"source": "s", '
+                   '"columns": {"id": {"is_key": true}}}}}}', encoding="utf-8")
+    result = CliRunner().invoke(main, ["--config", str(cfg), "--check-dbms"])
+    assert result.exit_code == 1, result.output
+    assert "refused" in result.output and "login refused (invalid password)" in result.output
 
 
 @pytest.mark.parametrize("flag", ["--dry-run", "--benchmark"])

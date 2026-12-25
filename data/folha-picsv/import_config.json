@@ -1,0 +1,75 @@
+{
+  "sources": {
+    "pessoas": "pessoas.csv"
+  },
+  "redis": {
+    "entities": {
+      "pessoa": {
+        "source": "pessoas",
+        "auto_map": true,
+        "key_template": "pessoa:{cpf}",
+        "columns": {
+          "cpf": { "is_key": true }
+        }
+      }
+    }
+  },
+  "mongodb": {
+    "entities": {
+      "pessoas": {
+        "source": "pessoas",
+        "columns": {
+          "cpf": { "is_key": true },
+          "nome": {},
+          "dn": {},
+          "endereco": {
+            "rua": {},
+            "n": {},
+            "cidade": {}
+          }
+        }
+      }
+    }
+  },
+  "cassandra": {
+    "entities": {
+      "pessoa": {
+        "source": "pessoas",
+        "cassandra_partition": ["cpf"],
+        "columns": {
+          "cpf": {},
+          "nome": {},
+          "dn": {},
+          "endereco": {
+            "rua": {},
+            "n": {},
+            "cidade": {}
+          }
+        }
+      }
+    }
+  },
+  "neo4j": {
+    "entities": {
+      "Pessoa": {
+        "source": "pessoas",
+        "columns": {
+          "cpf": { "is_key": true },
+          "nome": {},
+          "dn": {}
+        }
+      },
+      "Endereco": {
+        "source": "pessoas",
+        "columns": {
+          "rua": { "is_key": true },
+          "n": { "is_key": true },
+          "cidade": { "is_key": true }
+        }
+      }
+    },
+    "relationships": {
+      "MORA_EM": { "from": "Pessoa", "to": "Endereco", "type": "MORA_EM" }
+    }
+  }
+}

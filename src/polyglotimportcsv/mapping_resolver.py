@@ -11,6 +11,7 @@ from polyglotimportcsv.business_exception import MappingError
 from polyglotimportcsv.casting import KIND_TO_DB_TYPE
 from polyglotimportcsv.column_selector import select_columns
 from polyglotimportcsv.csv_reader import infer_column_kinds
+from polyglotimportcsv.entity_utils import entity_array, iter_column_tree, resolve_csv_column
 from polyglotimportcsv.sources import SOURCE_COLUMN, SourceData
 
 
@@ -134,6 +135,16 @@ def expand_entity_columns(
         )
     else:
         base_cols = list(source.file_header)
+    if entity_array(entity_cfg) is not None:
+        # With an array, a column a manual leaf reads (the item's included) is not
+        # repeated as a top-level field.
+        read = set()
+        for _, fk, spec in iter_column_tree(manual):
+            try:
+                read.add(resolve_csv_column(fk, spec, source.file_header))
+            except ValueError:
+                continue  # a bad csv_column index: validation reports it, as without auto_map
+        base_cols = [c for c in base_cols if c not in read]
     expanded: Dict[str, Any] = {}
     for col in base_cols:
         kind = source.kinds.get(col, "string")

@@ -1,7 +1,8 @@
 """RedisSink: DbmsSink adapter for Redis.
 
-Shapes each row into a key-value pair (``_kv_pairs`` -> ``redis_payload_from_row``)
-and writes the pairs with ``_write_batched`` (``client.pipeline``).
+Shapes each row into a key-value pair (``_kv_pairs`` -> ``redis_payload_from_row``,
+or ``redis_hash_from_row`` for ``value_type: hash``) and writes the pairs with
+``_write_batched`` (``client.pipeline``: SET, or DEL + HSET for a hash).
 """
 
 from __future__ import annotations

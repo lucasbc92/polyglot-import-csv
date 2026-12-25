@@ -1,30 +1,40 @@
 """MongoSink: DbmsSink adapter for MongoDB.
 
-Shapes each row into a document with ``mongo_document_from_row``.
+Shapes each row into a document with ``mongo_document_from_row``. An entity with an
+array of subdocuments is built in MongoDB row by row: the first row of a key in the
+import replaces the document, the next ones ``$push`` their item (``_array_ops``).
 """
 
 from __future__ import annotations
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Set
 
 import pandas as pd
-from pymongo import ASCENDING, MongoClient, ReplaceOne
+from pymongo import ASCENDING, MongoClient, ReplaceOne, UpdateOne
 from pymongo.errors import DuplicateKeyError, OperationFailure
 
 from polyglotimportcsv.business_exception import ImportExecutionError
-from polyglotimportcsv.entity_utils import flat_leaf_columns, target_field_name
-from polyglotimportcsv.row_shaping import mongo_document_from_row
+from polyglotimportcsv.entity_utils import entity_array, flat_leaf_columns, target_field_name
+from polyglotimportcsv.row_shaping import mongo_document_from_row, mongo_item_from_row
 from polyglotimportcsv.row_view import iter_rows
 from polyglotimportcsv.stream_binding import EntityBinding
 from polyglotimportcsv.undo_journal import BeforeImage, Structure
 
 
-def _connect(conn: Dict[str, Any]):
+def _connect(conn: Dict[str, Any], timeout: Optional[float] = None):
+    """``timeout`` (seconds) bounds server selection and connecting (default: 5 s selection)."""
     uri = conn.get("uri", "mongodb://127.0.0.1:27017")
+    options: Dict[str, Any] = {"serverSelectionTimeoutMS": 5000}
+    if timeout is not None:
+        ms = int(timeout * 1000)
+        options = {"serverSelectionTimeoutMS": ms, "connectTimeoutMS": ms}
+    client = None
     try:
-        client = MongoClient(uri, serverSelectionTimeoutMS=5000)
+        client = MongoClient(uri, **options)
         client.admin.command("ping")
     except Exception as e:
+        if client is not None:
+            client.close()
         raise ImportExecutionError(f"MongoDB connection failed: {e}") from e
     return client
 
@@ -54,6 +64,9 @@ class MongoSink:
         factory = client_factory or _connect
         self._client = factory(conn)
         self.db = self._client[database]
+        # Per collection, the keys this import has already written (array entities):
+        # the first row of a key replaces its document, the next ones push their item.
+        self._seen: Dict[str, Set[tuple]] = {}
 
     def create_schema(self) -> None:
         """No-op: MongoDB is schemaless, databases/collections need no DDL."""
@@ -86,6 +99,11 @@ class MongoSink:
             ) from e
 
     def write_batch(self, partition_name: str, binding: EntityBinding, batch: pd.DataFrame) -> int:
+        if entity_array(binding.cfg) is not None:
+            ops = self._array_ops(partition_name, binding.cfg, batch)
+            if ops:
+                self.db[partition_name].bulk_write(ops, ordered=True)
+            return len(ops)
         docs = [mongo_document_from_row(row, binding.cfg) for row in iter_rows(batch)]
         if not docs:
             return 0
@@ -96,6 +114,28 @@ class MongoSink:
             ordered=True,
         )
         return len(docs)
+
+    def _array_ops(self, partition_name: str, cfg: Dict[str, Any], batch: pd.DataFrame) -> list:
+        """One op per row: ReplaceOne on a key's first row in this import, else UpdateOne
+        that sets the parent fields (the last row wins) and pushes the row's item."""
+        field, template = entity_array(cfg)
+        keys = mongo_key_fields(cfg)
+        seen = self._seen.setdefault(partition_name, set())
+        ops: list = []
+        for row in iter_rows(batch):
+            parent = mongo_document_from_row(row, cfg)
+            item = mongo_item_from_row(row, template)
+            key = tuple(parent[k] for k in keys)
+            flt = dict(zip(keys, key))
+            if key not in seen:
+                seen.add(key)
+                ops.append(ReplaceOne(flt, {**parent, field: [] if item is None else [item]},
+                                      upsert=True))
+            elif item is None:
+                ops.append(UpdateOne(flt, {"$set": parent}))
+            else:
+                ops.append(UpdateOne(flt, {"$set": parent, "$push": {field: item}}))
+        return ops
 
     def missing_partition(self, partition_name: str, binding: EntityBinding) -> List[Structure]:
         """What ``ensure_partition`` is about to create: the collection and/or its key index."""

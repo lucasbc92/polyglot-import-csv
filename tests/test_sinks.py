@@ -17,7 +17,7 @@ from polyglotimportcsv.sinks.cassandra_sink import CassandraSink
 from polyglotimportcsv.sinks.redis_sink import RedisSink
 from polyglotimportcsv.sinks.neo4j_sink import Neo4jSink, relationship_columns, neo4j_constraint_name
 from polyglotimportcsv.sinks.mongo_sink import mongo_key_fields
-from pymongo import ReplaceOne
+from pymongo import ReplaceOne, UpdateOne
 from pymongo.errors import DuplicateKeyError, OperationFailure
 from polyglotimportcsv.csv_reader import ColumnStats
 from polyglotimportcsv.source_profile import SourceProfile
@@ -96,6 +96,13 @@ class _FakeCursor:
         self._rows = []
         self.catalog_queries = 0  # pg_attribute lookups
         self.tables_without_pk = set()
+        # table -> TableShape, for schema_differences (attnotnull / indisprimary queries)
+        self.table_shapes = {}
+        # db_type -> format_type(to_regtype(db_type), NULL); absent: NULL (e.g. SERIAL)
+        self.regtypes = {"BIGINT": "bigint", "TEXT": "text", "NUMERIC(14,2)": "numeric",
+                         "TIME": "time without time zone", "DEC(10,2)": "numeric",
+                         "TIMESTAMPTZ": "timestamp with time zone"}
+        self.regtype_queries = 0
         # pg_get_constraintdef of each existing constraint
         self.constraint_defs = {
             "products_categories_product_category_fk":
@@ -104,6 +111,19 @@ class _FakeCursor:
         }
 
     def execute(self, stmt, params=None):
+        if "to_regtype" in stmt:
+            self.regtype_queries += 1
+            self._answer = (self.regtypes.get(params[0]),)
+            return
+        if "indisprimary" in stmt:
+            shape = self.table_shapes.get(params[0].split(".")[-1].strip('"'))
+            self._rows = [(c,) for c in shape.primary_key] if shape else []
+            return
+        if "attnotnull" in stmt:
+            shape = self.table_shapes.get(params[0].split(".")[-1].strip('"'))
+            self._rows = [(n, c.type, c.not_null, c.has_default)
+                          for n, c in shape.columns.items()] if shape else []
+            return
         if "contype = 'p'" in stmt:
             table = params[0].split(".")[-1].strip('"')
             self._answer = None if table in self.tables_without_pk else (1,)
@@ -755,6 +775,79 @@ def test_mongo_a_pic_key_index_with_other_keys_is_explained(code):
         sink.ensure_partition("product_catalog", binding)
 
 
+ORDER_ITEMS_CFG = {"source": "itens", "columns": {
+    "order_number": {"is_key": True}, "user_id": {},
+    "itens": [{"product_id": {}, "qty": {}}]}}
+
+
+def _order_rows(rows):
+    return pd.DataFrame(rows, columns=["order_number", "user_id", "product_id", "qty"]).assign(
+        **{SOURCE_COLUMN: "itens"})
+
+
+def _order_sink():
+    client = _FakeClient()
+    sink = MongoSink({"connection": {"database": "shop"}}, client_factory=lambda c: client)
+    sample = _order_rows([["1", "u1", "p1", "2"], ["2", "u2", "p3", "1"]])
+    binding = _bind_sample("pedidos", ORDER_ITEMS_CFG, sample, "itens")
+    return client, sink, binding
+
+
+def _ops(client, collection="pedidos"):
+    return [op for ops, _ in client.dbs["shop"].collections[collection].bulk_write_calls for op in ops]
+
+
+def test_mongo_array_replace_then_push_in_row_order():
+    client, sink, binding = _order_sink()
+    batch = _order_rows([["1", "u1", "p1", "2"], ["2", "u2", "p3", "1"], ["1", "u1b", "p2", "1"]])
+    assert sink.write_batch("pedidos", binding, batch) == 3
+    ops = _ops(client)
+    assert [type(op) for op in ops] == [ReplaceOne, ReplaceOne, UpdateOne]
+    assert ops[0]._filter == {"order_number": "1"} and ops[0]._upsert
+    assert ops[0]._doc == {"order_number": "1", "user_id": "u1", "itens": [{"product_id": "p1", "qty": "2"}]}
+    assert ops[2]._doc == {"$set": {"order_number": "1", "user_id": "u1b"},
+                           "$push": {"itens": {"product_id": "p2", "qty": "1"}}}
+
+
+def test_mongo_array_seen_keys_span_batches():
+    client, sink, binding = _order_sink()
+    sink.write_batch("pedidos", binding, _order_rows([["1", "u1", "p1", "2"]]))
+    sink.write_batch("pedidos", binding, _order_rows([["1", "u1", "p2", "1"]]))
+    assert [type(op) for op in _ops(client)] == [ReplaceOne, UpdateOne]
+
+
+def test_mongo_array_new_import_replaces_again():
+    client, sink, binding = _order_sink()
+    sink.write_batch("pedidos", binding, _order_rows([["1", "u1", "p1", "2"]]))
+    again = MongoSink({"connection": {"database": "shop"}}, client_factory=lambda c: client)
+    again.write_batch("pedidos", binding, _order_rows([["1", "u1", "p1", "2"]]))
+    assert [type(op) for op in _ops(client)] == [ReplaceOne, ReplaceOne]
+
+
+def test_mongo_array_empty_item_pushes_nothing():
+    client, sink, binding = _order_sink()
+    sink.write_batch("pedidos", binding, _order_rows([["3", "u3", "", ""], ["3", "u3", "", ""]]))
+    first, second = _ops(client)
+    assert first._doc["itens"] == []
+    assert isinstance(second, UpdateOne) and second._doc == {"$set": {"order_number": "3", "user_id": "u3"}}
+
+
+def test_mongo_array_seen_keys_are_per_collection():
+    client, sink, binding = _order_sink()
+    sink.write_batch("pedidos_sc", binding, _order_rows([["1", "u1", "p1", "2"]]))
+    sink.write_batch("pedidos_rs", binding, _order_rows([["1", "u1", "p1", "2"]]))
+    assert isinstance(_ops(client, "pedidos_sc")[0], ReplaceOne)
+    assert isinstance(_ops(client, "pedidos_rs")[0], ReplaceOne)
+
+
+def test_mongo_snapshot_of_a_document_with_an_array():
+    client, sink, binding = _order_sink()
+    stored = {"_id": 7, "order_number": "1", "user_id": "u1", "itens": [{"product_id": "p0", "qty": "1"}]}
+    client["shop"]["pedidos"].find_result = [stored]
+    image = sink.snapshot("pedidos", binding, _order_rows([["1", "u1", "p1", "2"], ["1", "u1", "p2", "1"]]))
+    assert image.present == [stored] and image.absent == []
+
+
 def test_mongo_close_closes_client():
     client = _FakeClient()
     sink = MongoSink({"connection": {"database": "shop"}}, client_factory=lambda c: client)
@@ -774,6 +867,15 @@ class _FakeRedisPipeline:
 
     def set(self, k, v):
         self.queued.append((k, v))
+        self.parent.ops.append(("set", k, v))
+        return self
+
+    def delete(self, k):
+        self.parent.ops.append(("delete", k))
+        return self
+
+    def hset(self, k, mapping=None):
+        self.parent.ops.append(("hset", k, dict(mapping)))
         return self
 
     def execute(self):
@@ -817,6 +919,7 @@ class _FakeRedisClient:
         self.set_calls = 0
         self.pipeline_execs = 0
         self.sets = []
+        self.ops = []
 
     def ping(self):
         return True
@@ -858,6 +961,56 @@ def test_redis_write_batch_pipelines_all_rows_in_one_call():
     assert client.pipeline_execs == 1
     assert len(client.sets) == 3
     assert {k for k, _ in client.sets} == {"u1", "u2", "u3"}
+
+
+USER_SESSION_HASH_CFG = {**USER_SESSION_CFG, "value_type": "hash"}
+
+
+def test_redis_hash_write_deletes_before_hset():
+    client = _FakeRedisClient()
+    sink = RedisSink({"connection": {}}, client_factory=lambda c: client)
+    sample = _user_session_sample()
+    binding = _bind_sample("user_session", USER_SESSION_HASH_CFG, sample, "select_product")
+
+    assert sink.write_batch("user_session", binding, sample) == 3
+    assert client.pipeline_execs == 1
+    assert client.ops[:2] == [
+        ("delete", "u1"),
+        ("hset", "u1", {"user_name": "Alice", "user_email": "a@x.com", "last_seen": "2023-01-01"}),
+    ]
+    assert [op[0] for op in client.ops] == ["delete", "hset"] * 3
+
+
+def test_redis_hash_row_with_all_fields_null_only_deletes():
+    client = _FakeRedisClient()
+    sink = RedisSink({"connection": {}}, client_factory=lambda c: client)
+    sample = _user_session_sample().iloc[:1].copy()
+    for c in ("user_name", "user_email", "timestamp"):
+        sample[c] = None
+    binding = _bind_sample("user_session", USER_SESSION_HASH_CFG, _user_session_sample(),
+                           "select_product")
+
+    assert sink.write_batch("user_session", binding, sample) == 1
+    assert client.ops == [("delete", "u1")]
+
+
+def test_redis_json_write_still_sets():
+    client = _FakeRedisClient()
+    sink = RedisSink({"connection": {}}, client_factory=lambda c: client)
+    sample = _user_session_sample()
+    binding = _bind_sample("user_session", USER_SESSION_CFG, sample, "select_product")
+    sink.write_batch("user_session", binding, sample)
+    assert [op[0] for op in client.ops] == ["set"] * 3
+
+
+def test_redis_hash_snapshot_dumps_the_written_keys():
+    client, sink, _ = _redis_undo_fixture()
+    binding = _bind_sample("user_session", USER_SESSION_HASH_CFG, _user_session_sample(),
+                           "select_product")
+    client.undo_mode = True
+    client.pipeline_result = [None, -2] * 3
+    image = sink.snapshot("user_session", binding, _user_session_sample())
+    assert image.absent == [("u1",), ("u2",), ("u3",)]
 
 
 def test_redis_write_batch_empty_does_nothing():
@@ -1465,8 +1618,9 @@ def test_neo4j_ensure_partition_names_its_constraint():
 
     sink.ensure_partition("User", binding)
 
-    assert neo4j_constraint_name("User", "user_id") == "pic_User_user_id_unique"
-    assert "CREATE CONSTRAINT pic_User_user_id_unique IF NOT EXISTS" in rec["run"][0][0]
+    assert neo4j_constraint_name("User", ["user_id"]) == "pic_User_user_id_unique"
+    assert rec["run"][0][0] == ("CREATE CONSTRAINT pic_User_user_id_unique IF NOT EXISTS "
+                                "FOR (n:User) REQUIRE n.user_id IS UNIQUE")
 
 
 def test_neo4j_write_batch_unwind_merges_nodes():
@@ -1483,7 +1637,7 @@ def test_neo4j_write_batch_unwind_merges_nodes():
     node_batches = [p for q, p in rec["tx_run"] if "UNWIND" in q and "MERGE (n" in q]
     assert len(node_batches) == 1
     assert sum(len(p["batch"]) for p in node_batches) == 3
-    keys = {row["k"] for p in node_batches for row in p["batch"]}
+    keys = {row["k"]["user_id"] for p in node_batches for row in p["batch"]}
     assert keys == {"u1", "u2", "u3"}
 
 
@@ -1532,8 +1686,8 @@ def test_neo4j_nodes_replace_all_properties_and_the_last_row_wins():
     q, params = rec["tx_run"][0]
     payload = params["batch"]
     assert "SET n = row.props" in q and "+=" not in q
-    assert [r["k"] for r in payload] == ["u0", "u1", "u0"]  # UNWIND in order: the last wins
-    assert payload[-1]["props"]["user_id"] == payload[-1]["k"]  # the key stays in the props
+    assert [r["k"] for r in payload] == [{"user_id": u} for u in ("u0", "u1", "u0")]  # the last wins
+    assert payload[-1]["props"]["user_id"] == payload[-1]["k"]["user_id"]  # the key stays in the props
     assert payload[-1]["props"]["user_name"] == "c"
 
 
@@ -1601,13 +1755,13 @@ def test_neo4j_snapshot_nodes_returns_old_properties_and_asks_the_db_for_absence
     old = {"user_id": "u1", "user_name": "old"}
 
     def reply(q, p):
-        assert p["keys"] == ["u1", "u2"]
+        assert p["keys"] == [{"user_id": "u1"}, {"user_id": "u2"}]
         return [{"i": 0, "props": old}, {"i": 1, "props": None}]
 
     session = _ScriptNeoSession(reply)
     img = _neo_sink(session).snapshot("User", _neo_user_binding(), _user_sample(["u1", "u2", "u1"]))
     q = session.queries[0]
-    assert "OPTIONAL MATCH (n:User {user_id: k})" in q and "properties(n) AS props" in q
+    assert "OPTIONAL MATCH (n:User {user_id: k.user_id})" in q and "properties(n) AS props" in q
     assert img.kind == "rows" and img.target == "User" and img.key_fields == ("user_id",)
     assert img.present == [old] and img.absent == [("u2",)] and session.reads == 1
 
@@ -1636,15 +1790,80 @@ def test_neo4j_undo_nodes_detach_deletes_new_and_resets_old_deleting_first():
     img = BeforeImage("rows", "User", ("user_id",), [("u2",)], [{"user_id": "u1", "user_name": "old"}])
     assert sink.undo_image(img) == 2
     assert "DETACH DELETE n" in session.queries[0]
-    assert "MERGE (n:User {user_id: row.k}) SET n = row.props" in session.queries[1]
-    assert session.params[0]["keys"] == ["u2"]
-    assert session.params[1]["batch"] == [{"k": "u1", "props": {"user_id": "u1", "user_name": "old"}}]
+    assert "MERGE (n:User {user_id: row.k.user_id}) SET n = row.props" in session.queries[1]
+    assert session.params[0]["keys"] == [{"user_id": "u2"}]
+    assert session.params[1]["batch"] == [
+        {"k": {"user_id": "u1"}, "props": {"user_id": "u1", "user_name": "old"}}]
 
 
 def test_neo4j_undo_nodes_empty_image_does_nothing():
     session = _ScriptNeoSession()
     assert _neo_sink(session).undo_image(BeforeImage("rows", "User", ("user_id",), [], [])) == 0
     assert session.queries == []
+
+
+# -- composite node keys ---------------------------------------------------------------
+
+ENDERECO_CFG = {"source": "pessoas", "columns": {"rua": {"is_key": True}, "n": {"is_key": True},
+                            "cidade": {"is_key": True}}}
+
+
+def _endereco_sample(rows):
+    return pd.DataFrame({"rua": [r[0] for r in rows], "n": [r[1] for r in rows],
+                         "cidade": [r[2] for r in rows], SOURCE_COLUMN: ["pessoas"] * len(rows)})
+
+
+def _endereco_binding():
+    return _bind_sample("Endereco", ENDERECO_CFG, _endereco_sample([("X", 10, "F")]), "pessoas")
+
+
+def test_neo4j_composite_constraint():
+    rec = {"run": [], "tx_run": []}
+    driver = _FakeNeoDriver(rec)
+    Neo4jSink({"connection": {}}, driver_factory=lambda c: driver).ensure_partition(
+        "Endereco", _endereco_binding())
+    assert rec["run"][-1][0] == ("CREATE CONSTRAINT pic_Endereco_rua_n_cidade_unique IF NOT EXISTS "
+                                   "FOR (n:Endereco) REQUIRE (n.rua, n.n, n.cidade) IS UNIQUE")
+
+
+def test_neo4j_merge_nodes_on_every_key_part():
+    session = _ScriptNeoSession()
+    batch = _endereco_sample([("X", 10, "F"), ("X", 10, "F"), ("Y", None, "F")])
+    assert _neo_sink(session).write_batch("Endereco", _endereco_binding(), batch) == 2
+    assert ("MERGE (n:Endereco {rua: row.k.rua, n: row.k.n, cidade: row.k.cidade}) "
+            "SET n = row.props") in session.queries[-1]
+    assert [r["k"] for r in session.params[-1]["batch"]] == [{"rua": "X", "n": 10, "cidade": "F"}] * 2
+
+
+def test_neo4j_falsy_key_part_makes_a_node():
+    session = _ScriptNeoSession()
+    batch = _endereco_sample([("X", 0, "F")])
+    assert _neo_sink(session).write_batch("Endereco", _endereco_binding(), batch) == 1
+    assert session.params[-1]["batch"][0]["k"] == {"rua": "X", "n": 0, "cidade": "F"}
+
+
+def test_neo4j_missing_partition_compares_all_properties():
+    session = _ScriptNeoSession()
+    missing = _neo_sink(session).missing_partition("Endereco", _endereco_binding())
+    assert session.params[-1]["keys"] == ["rua", "n", "cidade"]
+    assert missing == [Structure("constraint", "pic_Endereco_rua_n_cidade_unique")]
+
+
+def test_neo4j_snapshot_and_undo_composite_nodes():
+    old = {"rua": "X", "n": 10, "cidade": "F", "extra": 1}
+    session = _ScriptNeoSession(lambda q, p: [{"i": 0, "props": old}, {"i": 1, "props": None}])
+    batch = _endereco_sample([("X", 10, "F"), ("Y", 2, "F")])
+    img = _neo_sink(session).snapshot("Endereco", _endereco_binding(), batch)
+    assert "OPTIONAL MATCH (n:Endereco {rua: k.rua, n: k.n, cidade: k.cidade})" in session.queries[0]
+    assert img.key_fields == ("rua", "n", "cidade")
+    assert img.absent == [("Y", 2, "F")] and img.present == [old]
+    fresh = _ScriptNeoSession()
+    assert _neo_sink(fresh).undo_image(img) == 2
+    assert "DETACH DELETE n" in fresh.queries[0]
+    assert fresh.params[0]["keys"] == [{"rua": "Y", "n": 2, "cidade": "F"}]
+    assert ("MERGE (n:Endereco {rua: row.k.rua, n: row.k.n, cidade: row.k.cidade}) "
+            "SET n = row.props") in fresh.queries[1]
+    assert fresh.params[1]["batch"] == [{"k": {"rua": "X", "n": 10, "cidade": "F"}, "props": old}]
 
 
 def _neo_purchase_bindings():
@@ -1661,20 +1880,22 @@ def test_neo4j_snapshot_edges_by_endpoints_type_and_merge_keys():
     old = {"order_number": "o1", "quantity": 9}
 
     def reply(q, p):
-        assert [r["a_id"] for r in p["rows"]] == ["u1", "u2"]
+        assert [r["a"]["user_id"] for r in p["rows"]] == ["u1", "u2"]
         return [{"i": 0, "props": old}, {"i": 1, "props": None}]
 
     session = _ScriptNeoSession(reply)
     img = _neo_sink(session).snapshot_relationships("PURCHASED", PURCHASED_RSPEC, ub, pb, chunk)
     q = session.queries[0]
-    assert "OPTIONAL MATCH (a:User {user_id: row.a_id})-[r:PURCHASED {order_number: row.mk.order_number}]->" in q
+    assert ("OPTIONAL MATCH (a:User {user_id: row.a.user_id})-[r:PURCHASED "
+            "{order_number: row.mk.order_number}]->(b:Product {product_id: row.b.product_id})") in q
     assert "properties(r)" in q
     assert img.kind == "edges" and img.target == "PURCHASED"
-    assert img.key_fields == ("a_id", "b_id", "order_number")
-    assert img.absent == [("u2", "p2", "o2")]
-    assert img.present == [{"a_id": "u1", "b_id": "p1", "mk": {"order_number": "o1"}, "props": old}]
+    assert img.key_fields == ("a", "b", "order_number")
+    assert img.absent == [(("u2",), ("p2",), "o2")]
+    assert img.present == [{"a": {"user_id": "u1"}, "b": {"product_id": "p1"},
+                            "mk": {"order_number": "o1"}, "props": old}]
     assert img.extra["from_label"] == "User" and img.extra["merge_keys"] == ["order_number"]
-    assert img.extra["to_key"] == "product_id"
+    assert img.extra["to_keys"] == ["product_id"] and img.extra["from_keys"] == ["user_id"]
 
 
 def test_neo4j_undo_edges_deletes_new_and_resets_old_deleting_first():
@@ -1687,7 +1908,8 @@ def test_neo4j_undo_edges_deletes_new_and_resets_old_deleting_first():
     assert _neo_sink(fresh).undo_image(img) == 2
     assert fresh.queries[0].rstrip().endswith("DELETE r")
     assert "SET r = row.props" in fresh.queries[1] and "MERGE (a)-[r:PURCHASED" in fresh.queries[1]
-    assert fresh.params[0]["rows"] == [{"a_id": "u2", "b_id": "p2", "mk": {"order_number": "o2"}}]
+    assert fresh.params[0]["rows"] == [
+        {"a": {"user_id": "u2"}, "b": {"product_id": "p2"}, "mk": {"order_number": "o2"}}]
     assert fresh.params[1]["rows"][0]["props"] == {"order_number": "o1"}
 
 
@@ -1700,7 +1922,9 @@ def test_neo4j_undo_edges_without_merge_keys():
     assert _neo_sink(session).undo_image(img) == 2
     assert "-[r:BOUGHT]->" in session.queries[0] and session.queries[0].rstrip().endswith("DELETE r")
     assert "MERGE (a)-[r:BOUGHT]->(b) SET r = row.props" in session.queries[1]
-    assert session.params[0]["rows"] == [{"a_id": "u2", "b_id": "p2", "mk": {}}]
+    assert session.params[0]["rows"] == [{"a": {"user_id": "u2"}, "b": {"product_id": "p2"}, "mk": {}}]
+    assert session.params[1]["rows"] == [
+        {"a": {"user_id": "u1"}, "b": {"product_id": "p1"}, "mk": {}, "props": {"q": 1}}]
 
 
 def test_neo4j_drop_constraint_is_if_exists():
@@ -1770,8 +1994,8 @@ def test_neo4j_write_relationships_unwind_merges_edges():
     rel_batches = [p for q, p in rec["tx_run"] if "UNWIND" in q and "MERGE (a)" in q]
     assert len(rel_batches) == 1
     payload = rel_batches[0]["batch"]
-    assert {r["a_id"] for r in payload} == {"u1", "u2"}
-    assert {r["b_id"] for r in payload} == {"p1", "p2"}
+    assert {r["a"]["user_id"] for r in payload} == {"u1", "u2"}
+    assert {r["b"]["product_id"] for r in payload} == {"p1", "p2"}
     # order_number is the edge's is_key -> travels in the mk block, not rprops
     assert all("order_number" in r["mk"] for r in payload)
 
@@ -1786,8 +2010,8 @@ def test_relationship_columns_reads_both_endpoints_from_the_from_chunk():
     )
     cols = relationship_columns(PURCHASED_RSPEC, from_binding, to_binding,
                                 list(_purchase_rel_chunk().columns))
-    assert (cols.from_src, cols.to_src, cols.from_key, cols.to_key) == (
-        "user_id", "product_id", "user_id", "code")
+    assert (cols.from_srcs, cols.to_srcs, cols.from_keys, cols.to_keys) == (
+        ["user_id"], ["product_id"], ["user_id"], ["code"])
     assert (cols.merge_keys, cols.merge_src) == (["order_number"], ["order_number"])
 
 
@@ -1842,7 +2066,7 @@ def test_neo4j_write_relationships_skips_empty_text_endpoints():
 
     assert count == 1
     (payload,) = [p["batch"] for q, p in rec["tx_run"] if "UNWIND" in q and "MERGE (a)" in q]
-    assert [(r["a_id"], r["b_id"]) for r in payload] == [("u1", "p1")]
+    assert [(r["a"]["user_id"], r["b"]["product_id"]) for r in payload] == [("u1", "p1")]
 
 
 from bson import ObjectId
@@ -1945,3 +2169,466 @@ def test_mongo_undo_with_a_composite_key_deletes_with_or():
     img = BeforeImage("rows", "t", ("a", "b"), [(1, "x"), (2, "y")], [])
     assert sink.undo_image(img) == 2
     assert coll.delete_many_calls == [{"$or": [{"a": 1, "b": "x"}, {"a": 2, "b": "y"}]}]
+
+
+# -- composite edge keys ---------------------------------------------------------------
+
+MORA_EM = {"from": "Pessoa", "to": "Endereco", "type": "MORA_EM"}
+PESSOA_CFG = {"source": "pessoas", "columns": {"cpf": {"is_key": True}, "nome": {}}}
+
+
+def _pessoas_chunk(rows):
+    return pd.DataFrame({"cpf": [r[0] for r in rows], "nome": ["x"] * len(rows),
+                         "rua": [r[1] for r in rows], "n": [r[2] for r in rows],
+                         "cidade": [r[3] for r in rows], SOURCE_COLUMN: ["pessoas"] * len(rows)})
+
+
+def _mora_em_bindings():
+    chunk = _pessoas_chunk([("111", "X", 10, "F")])
+    return (_bind_sample("Pessoa", PESSOA_CFG, chunk, "pessoas"),
+            _bind_sample("Endereco", ENDERECO_CFG, chunk, "pessoas"))
+
+
+def test_relationship_columns_composite_to():
+    pb, eb = _mora_em_bindings()
+    cols = relationship_columns(MORA_EM, pb, eb, ["cpf", "nome", "rua", "n", "cidade"])
+    assert (cols.from_srcs, cols.to_srcs, cols.from_keys, cols.to_keys) == (
+        ["cpf"], ["rua", "n", "cidade"], ["cpf"], ["rua", "n", "cidade"])
+
+
+def test_neo4j_write_composite_edges():
+    pb, eb = _mora_em_bindings()
+    session = _ScriptNeoSession()
+    chunk = _pessoas_chunk([("111", "X", 10, "F"), ("222", "X", 10, "F"), ("333", "Y", 2, "")])
+    assert _neo_sink(session).write_relationships("MORA_EM", MORA_EM, pb, eb, chunk) == 2
+    assert ("MATCH (a:Pessoa {cpf: row.a.cpf}), "
+            "(b:Endereco {rua: row.b.rua, n: row.b.n, cidade: row.b.cidade})") in session.queries[-1]
+    assert [r["b"] for r in session.params[-1]["batch"]] == [{"rua": "X", "n": 10, "cidade": "F"}] * 2
+
+
+def test_neo4j_snapshot_and_undo_composite_edges():
+    pb, eb = _mora_em_bindings()
+    session = _ScriptNeoSession(lambda q, p: [{"i": 0, "props": None}])
+    img = _neo_sink(session).snapshot_relationships(
+        "MORA_EM", MORA_EM, pb, eb, _pessoas_chunk([("222", "X", 10, "F")]))
+    assert img.key_fields == ("a", "b")
+    assert img.absent == [(("222",), ("X", 10, "F"))]
+    assert img.extra["to_keys"] == ["rua", "n", "cidade"]
+    fresh = _ScriptNeoSession()
+    assert _neo_sink(fresh).undo_image(img) == 1
+    assert fresh.queries[0].rstrip().endswith("DELETE r")
+    assert fresh.params[0]["rows"] == [
+        {"a": {"cpf": "222"}, "b": {"rua": "X", "n": 10, "cidade": "F"}, "mk": {}}]
+
+
+def test_neo4j_undo_edges_old_format_image():
+    extra = {"from_label": "User", "from_key": "user_id", "to_label": "Product",
+             "to_key": "product_id", "merge_keys": ["order_number"]}
+    img = BeforeImage("edges", "PURCHASED", ("a_id", "b_id", "order_number"), [("u2", "p2", "o2")],
+                      [{"a_id": "u1", "b_id": "p1", "mk": {"order_number": "o1"}, "props": {"q": 1}}],
+                      extra)
+    session = _ScriptNeoSession()
+    assert _neo_sink(session).undo_image(img) == 2
+    assert session.params[0]["rows"] == [
+        {"a": {"user_id": "u2"}, "b": {"product_id": "p2"}, "mk": {"order_number": "o2"}}]
+    assert ("MERGE (a)-[r:PURCHASED {order_number: row.mk.order_number}]->(b) SET r = row.props"
+            in session.queries[1])
+    assert session.params[1]["rows"] == [{"a": {"user_id": "u1"}, "b": {"product_id": "p1"},
+                                          "mk": {"order_number": "o1"}, "props": {"q": 1}}]
+
+
+# -- Cassandra: grouped columns as frozen UDTs ----------------------------------
+
+from polyglotimportcsv.importers.cassandra_importer import (  # noqa: E402
+    GroupRef,
+    _cassandra_column_plan,
+    _cassandra_table_ddl,
+    _cassandra_type_ddl,
+    _row_values,
+    cassandra_leaf_types,
+    cassandra_udts,
+)
+from polyglotimportcsv.row_view import iter_rows  # noqa: E402
+
+PESSOA_UDT_CFG = {
+    "source": "pessoas", "cassandra_partition": ["cpf"],
+    "columns": {"cpf": {}, "nome": {}, "endereco": {"rua": {}, "n": {}, "cidade": {}}},
+}
+
+
+def _pessoas_sample():
+    return pd.DataFrame({
+        "cpf": ["111", "222", "333"],
+        "nome": ["Ana", "Bia", "Caio"],
+        "rua": ["X", "Y", ""],
+        "n": ["10", "", ""],
+        "cidade": ["F", "J", ""],
+        "lat": ["1.5", "2.5", ""],
+        "lon": ["3.5", "4.5", ""],
+        SOURCE_COLUMN: ["pessoas"] * 3,
+    })
+
+
+def _pessoa_plan(cfg):
+    cfg = dict(cfg, source="pessoas")
+    binding = _bind_sample("pessoa", cfg, _pessoas_sample(), "pessoas")
+    plan = _cassandra_column_plan(binding.cfg, binding.kinds, list(binding.cfg["columns"]),
+                                  entity="pessoa")
+    return binding, plan
+
+
+def test_cassandra_plan_and_type_ddl_for_a_group():
+    binding, (pmap, ordered_src, ordered_db, cql_by_src, pk) = _pessoa_plan(PESSOA_UDT_CFG)
+    assert binding.entity == "pessoa"
+    assert _cassandra_table_ddl("pessoa", ordered_src, pmap, cql_by_src, pk) == (
+        'CREATE TABLE IF NOT EXISTS "pessoa" ("cpf" bigint, "nome" text, '
+        '"endereco" frozen<"pessoa_endereco">, PRIMARY KEY (cpf));')
+    assert ordered_db == ["cpf", "nome", "endereco"]
+    assert [_cassandra_type_ddl(g) for g in cassandra_udts(ordered_src)] == [
+        'CREATE TYPE IF NOT EXISTS "pessoa_endereco" ("rua" text, "n" bigint, "cidade" text);']
+
+
+def test_cassandra_nested_groups_inner_first():
+    cfg = {"cassandra_partition": ["cpf"],
+           "columns": {"cpf": {}, "endereco": {"rua": {}, "geo": {"lat": {}, "lon": {}}}}}
+    _, (_, ordered_src, _, _, _) = _pessoa_plan(cfg)
+    udts = cassandra_udts(ordered_src)
+    assert [g.udt for g in udts] == ["pessoa_endereco_geo", "pessoa_endereco"]
+    assert udts[1].fields == ("rua", "geo")
+    assert udts[1].cql == ("text", 'frozen<"pessoa_endereco_geo">')
+    assert udts[0].cql == ("double", "double")
+
+
+def test_cassandra_group_field_db_type_and_schema_column():
+    cfg = {"cassandra_partition": ["cpf"],
+           "columns": {"cpf": {}, "endereco": {"rua": {"schema_column": "logradouro"},
+                                               "n": {"db_type": "INT"}}}}
+    _, (_, ordered_src, _, _, _) = _pessoa_plan(cfg)
+    (group,) = cassandra_udts(ordered_src)
+    assert isinstance(group, GroupRef)
+    assert (group.fields, group.cql, group.members) == (("logradouro", "n"), ("text", "bigint"),
+                                                         ("rua", "n"))
+
+
+def test_cassandra_row_values_tuples():
+    cfg = {"cassandra_partition": ["cpf"],
+           "columns": {"cpf": {}, "nome": {}, "endereco": {"rua": {}, "n": {}, "cidade": {}},
+                       "doc": {"cpf": {}}}}
+    binding, (_, ordered_src, _, cql_by_src, _) = _pessoa_plan(cfg)
+    df = pd.DataFrame({"cpf": [111, 222, 333], "nome": ["Ana", "Bia", "Caio"],
+                       "rua": ["X", "Y", None], "n": [10, None, None],
+                       "cidade": ["F", "J", None]})
+    values = [_row_values(row, ordered_src, cql_by_src) for row in iter_rows(df)]
+    assert values[0] == [111, "Ana", ("X", 10, "F"), (111,)]
+    assert values[1][2] == ("Y", None, "J")
+    assert values[2][2] is None
+    assert cassandra_leaf_types(ordered_src, cql_by_src) == {
+        "cpf": "bigint", "nome": "text", "rua": "text", "n": "bigint", "cidade": "text"}
+
+
+def test_cassandra_flat_entity_plan_unchanged():
+    binding = _bind_sample("user_activity_log", CASSANDRA_CFG, _activity_sample(), "stock")
+    pmap, ordered_src, _, cql_by_src, pk = _cassandra_column_plan(
+        binding.cfg, binding.kinds, list(binding.cfg["columns"]), entity="user_activity_log")
+    assert all(isinstance(s, str) for s in ordered_src)
+    assert cassandra_udts(ordered_src) == []
+    assert _cassandra_table_ddl("user_activity_log", ordered_src, pmap, cql_by_src, pk) == (
+        'CREATE TABLE IF NOT EXISTS "user_activity_log" ("user_id" text, "event_time" timestamp, '
+        '"event_type" text, "product_id" bigint, "order_number" text, "selected_product_id" text, '
+        '"shopping_cart_id" text, PRIMARY KEY (user_id, event_time));')
+
+
+from collections import namedtuple  # noqa: E402
+
+_TypeRow = namedtuple("_TypeRow", "type_name field_names field_types")
+
+
+def _pessoa_binding(cfg=PESSOA_UDT_CFG):
+    return _bind_sample("pessoa", dict(cfg, source="pessoas"), _pessoas_sample(), "pessoas")
+
+
+def test_cassandra_ensure_partition_creates_types_before_the_table():
+    sink, session = _cass_sink()
+    binding = _pessoa_binding()
+    sink.ensure_partition("pessoa", binding)
+    ddl = [s for s in session.executes if s.startswith("CREATE")]
+    assert ddl[0] == ('CREATE TYPE IF NOT EXISTS "pessoa_endereco" '
+                      '("rua" text, "n" bigint, "cidade" text);')
+    assert ddl[1].startswith('CREATE TABLE IF NOT EXISTS "pessoa" (')
+    # another table of the same entity (an `each` partition) shares the type
+    sink.ensure_partition("pessoa_2023", binding)
+    assert sum(s.startswith("CREATE TYPE") for s in session.executes) == 1
+
+
+def test_cassandra_existing_type_with_other_fields_stops():
+    session = _RowsCassSession({"system_schema.types": [_TypeRow("pessoa_endereco", ["rua"], ["text"])]})
+    sink, _ = _cass_sink(session)
+    with pytest.raises(ImportExecutionError, match=(
+            r"Cassandra type 'pessoa_endereco' already exists in keyspace 'ecommerce' with "
+            r"fields \(rua text\), not \(rua text, n bigint, cidade text\); "
+            r"drop it or rename the entity\.")):
+        sink.ensure_partition("pessoa", _pessoa_binding())
+    assert not any(s.startswith("CREATE TABLE") for s in session.executes)
+
+
+def test_cassandra_existing_identical_type_passes():
+    cfg = {"cassandra_partition": ["cpf"],
+           "columns": {"cpf": {}, "endereco": {"rua": {}, "geo": {"lat": {}, "lon": {}}}}}
+    session = _RowsCassSession({"system_schema.types": [
+        _TypeRow("pessoa_endereco_geo", ["lat", "lon"], ["double", "double"]),
+        _TypeRow("pessoa_endereco", ["rua", "geo"], ["text", "frozen<pessoa_endereco_geo>"]),
+    ]})
+    sink, _ = _cass_sink(session)
+    sink.ensure_partition("pessoa", _pessoa_binding(cfg))  # must not raise
+    assert any(s.startswith('CREATE TABLE IF NOT EXISTS "pessoa"') for s in session.executes)
+
+
+def test_cassandra_missing_partition_lists_types_before_table():
+    sink, _ = _cass_sink()
+    assert sink.missing_partition("pessoa", _pessoa_binding()) == [
+        Structure("type", "pessoa_endereco"), Structure("table", "pessoa", implies_empty=True)]
+    session = _RowsCassSession({"system_schema.types": [
+        _TypeRow("pessoa_endereco", ["rua", "n", "cidade"], ["text", "bigint", "text"])]})
+    sink, _ = _cass_sink(session)
+    assert sink.missing_partition("pessoa", _pessoa_binding()) == [
+        Structure("table", "pessoa", implies_empty=True)]
+
+
+def test_cassandra_drop_type():
+    sink, session = _cass_sink()
+    sink.drop_structure(Structure("type", "pessoa_endereco"))
+    assert session.executes[-1] == 'DROP TYPE IF EXISTS "ecommerce"."pessoa_endereco";'
+
+
+def test_cassandra_drop_type_of_a_vanished_keyspace_is_a_noop():
+    class _Failing(_RowsCassSession):
+        def execute(self, stmt, params=None):
+            if stmt.startswith("DROP TYPE"):
+                raise RuntimeError("Keyspace ecommerce doesn't exist")
+            return super().execute(stmt, params)
+    sink, _ = _cass_sink(_Failing())
+    sink.drop_structure(Structure("type", "pessoa_endereco"))  # must not raise
+
+
+def test_cassandra_snapshot_turns_udt_values_into_plain_tuples(monkeypatch):
+    import pickle
+    import polyglotimportcsv.importers.cassandra_importer as ci
+
+    sink, _ = _cass_sink()
+    binding = _pessoa_binding()
+    sink.ensure_partition("pessoa", binding)
+    Endereco = namedtuple("ecommerce_pessoa_endereco", "rua n cidade")
+    Row = namedtuple("Row", "cpf nome endereco")
+
+    def fake_concurrent(sess, prepared, params, concurrency=64, **kw):
+        params = list(params)
+        return [(True, [Row(p[0], "Ana", Endereco("X", 10, "F"))]) for p in params]
+
+    monkeypatch.setattr(ci, "execute_concurrent_with_args", fake_concurrent)
+    df = pd.DataFrame({"cpf": [111], "nome": ["Ana"], "rua": ["X"], "n": [10], "cidade": ["F"]})
+    img = sink.snapshot("pessoa", binding, df)
+    assert img.present[0]["endereco"] == ("X", 10, "F")
+    assert type(img.present[0]["endereco"]) is tuple
+    del Endereco  # the driver's class is not importable by name either
+    pickle.loads(pickle.dumps(img))
+
+
+def test_cassandra_group_values_through_the_real_cast():
+    # Sources are read with keep_default_na=False: an empty text cell is "" after casting.
+    from polyglotimportcsv.casting import cast_frame
+    cfg = {"cassandra_partition": ["cpf"],
+           "columns": {"cpf": {}, "nome": {}, "endereco": {"rua": {}, "n": {}, "cidade": {}}}}
+    kinds = {"cpf": "integer", "nome": "string", "rua": "string", "n": "integer", "cidade": "string"}
+    raw = pd.DataFrame({"cpf": ["1", "2"], "nome": ["A", "B"],
+                        "rua": ["", "X"], "n": ["", ""], "cidade": ["", "F"]})
+    plan = _cassandra_column_plan(cfg, kinds, list(cfg["columns"]), entity="pessoa")
+    values = [_row_values(row, plan[1], plan[3]) for row in iter_rows(cast_frame(raw, kinds))]
+    assert values[0][2] is None  # every field empty: a null column
+    assert values[1][2] == ("X", None, "F")
+
+
+# --- configurable Cassandra replication (robustness, project 5) ---
+
+_KsRow = namedtuple("_KsRow", "keyspace_name replication")
+
+
+def _cass_sink_with_replication(session, replication):
+    return CassandraSink(
+        {"connection": {"keyspace": "ecommerce"}, "replication": replication},
+        session_factory=lambda c: (_FakeCassCluster(), session),
+    )
+
+
+def test_cassandra_create_schema_uses_the_configured_replication():
+    session = _FakeCassSession()
+    sink = _cass_sink_with_replication(session, {"class": "SimpleStrategy", "replication_factor": 3})
+    sink.create_schema()
+    ddl = [s for s in session.executes if s.startswith("CREATE KEYSPACE")]
+    assert len(ddl) == 1 and "'replication_factor': 3" in ddl[0]
+
+
+def test_cassandra_existing_keyspace_with_other_replication_warns(caplog):
+    session = _RowsCassSession({"system_schema.keyspaces": [_KsRow(
+        "ecommerce", {"class": "org.apache.cassandra.locator.SimpleStrategy", "replication_factor": "1"})]})
+    sink = _cass_sink_with_replication(session, {"class": "SimpleStrategy", "replication_factor": 3})
+    with caplog.at_level(logging.WARNING):
+        sink.create_schema()
+    assert "'ecommerce'" in caplog.text
+    assert "'replication_factor': '1'" in caplog.text and "'replication_factor': 3" in caplog.text
+    assert "nothing was changed" in caplog.text
+
+
+def test_cassandra_existing_keyspace_with_the_same_replication_does_not_warn(caplog):
+    session = _RowsCassSession({"system_schema.keyspaces": [_KsRow(
+        "ecommerce", {"class": "org.apache.cassandra.locator.SimpleStrategy", "replication_factor": "3"})]})
+    sink = _cass_sink_with_replication(session, {"class": "SimpleStrategy", "replication_factor": 3})
+    with caplog.at_level(logging.WARNING):
+        sink.create_schema()
+    assert "nothing was changed" not in caplog.text
+
+
+def test_cassandra_without_replication_block_never_reads_it():
+    sink, session = _cass_sink(_cass_session_with_keyspace())
+    sink.create_schema()
+    assert not any("SELECT replication" in s for s in session.executes)
+
+
+
+# --- target schema check: the sinks read the catalog (robustness, project 5) ---
+
+from polyglotimportcsv.target_schema import ColumnShape, TableDifferences, TableShape  # noqa: E402
+
+
+def _products_binding():
+    return _bind_sample("products", PRODUCTS_CFG, _stock_sample(), "stock")
+
+
+def test_postgres_schema_differences_lists_every_mismatch():
+    conn = _FakeConn()
+    conn.cur.table_shapes["products"] = TableShape(
+        columns={n: ColumnShape(t) for n, t in [
+            ("product_id", "bigint"), ("product_name", "text"), ("product_variant", "text"),
+            ("product_brand", "text"), ("category_id", "text")]},
+        primary_key=["product_name"])
+    sink = _pg_sink(conn)
+    assert sink.schema_differences("products", _products_binding()) == TableDifferences(
+        "postgres", '"public"."products"', [
+            "primary key is (product_name), the import uses (product_id)",
+            "column price missing",
+            "column category_id is text, the import writes bigint",
+        ])
+
+
+def test_postgres_schema_differences_matching_table_is_none():
+    conn = _FakeConn()
+    conn.cur.table_shapes["products"] = TableShape(
+        columns={n: ColumnShape(t) for n, t in [
+            ("product_id", "bigint"), ("product_name", "text"), ("product_variant", "text"),
+            ("product_brand", "text"), ("category_id", "bigint"), ("price", "numeric(14,2)")]},
+        primary_key=["product_id"])
+    assert _pg_sink(conn).schema_differences("products", _products_binding()) is None
+
+
+def test_postgres_schema_differences_absent_table_is_none():
+    assert _pg_sink(_FakeConn()).schema_differences("products", _products_binding()) is None
+
+
+def test_postgres_schema_differences_runs_no_ddl():
+    conn = _FakeConn()
+    conn.cur.table_shapes["products"] = TableShape(
+        columns={"product_id": ColumnShape("text")}, primary_key=[])
+    _pg_sink(conn).schema_differences("products", _products_binding())
+    assert conn.cur.executed == []
+
+
+_ColRow = namedtuple("_ColRow", "column_name kind position type")
+
+
+def _activity_binding():
+    return _bind_sample("user_activity_log", CASSANDRA_CFG, _activity_sample(), "stock")
+
+
+def test_cassandra_schema_differences_lists_key_and_type_mismatch():
+    session = _RowsCassSession({"system_schema.columns": [
+        _ColRow("product_id", "partition_key", 0, "bigint"),
+        _ColRow("event_time", "clustering", 0, "timestamp"),
+        _ColRow("user_id", "regular", -1, "int"),
+        _ColRow("event_type", "regular", -1, "text"),
+        _ColRow("order_number", "regular", -1, "text"),
+        _ColRow("selected_product_id", "regular", -1, "varchar"),
+        _ColRow("shopping_cart_id", "regular", -1, "ascii"),
+    ]})
+    sink, _ = _cass_sink(session)
+    assert sink.schema_differences("user_activity_log", _activity_binding()) == TableDifferences(
+        "cassandra", "ecommerce.user_activity_log", [
+            "partition key is (product_id), the import uses (user_id)",
+            "column user_id is int, the import writes text",
+        ])
+
+
+def test_cassandra_schema_differences_orders_key_columns_by_position():
+    session = _RowsCassSession({"system_schema.columns": [
+        _ColRow("event_time", "clustering", 0, "timestamp"),
+        _ColRow("user_id", "partition_key", 0, "text"),
+        _ColRow("event_type", "regular", -1, "text"),
+        _ColRow("product_id", "regular", -1, "bigint"),
+        _ColRow("order_number", "regular", -1, "text"),
+        _ColRow("selected_product_id", "regular", -1, "text"),
+        _ColRow("shopping_cart_id", "regular", -1, "text"),
+    ]})
+    sink, _ = _cass_sink(session)
+    assert sink.schema_differences("user_activity_log", _activity_binding()) is None
+
+
+def test_cassandra_schema_differences_reports_a_udt_with_other_fields_without_a_table():
+    session = _RowsCassSession({"system_schema.types": [
+        _TypeRow("pessoa_endereco", ["rua"], ["text"])]})
+    sink, _ = _cass_sink(session)
+    assert sink.schema_differences("pessoa", _pessoa_binding()) == TableDifferences(
+        "cassandra", "ecommerce.pessoa", [
+            "type pessoa_endereco has fields (rua text), "
+            "the import uses (rua text, n bigint, cidade text)"])
+
+
+def test_cassandra_schema_differences_sets_no_keyspace():
+    session = _RowsCassSession({"system_schema.columns": [
+        _ColRow("cpf", "partition_key", 0, "text")]})
+    sink, _ = _cass_sink(session)
+    sink.schema_differences("pessoa", _pessoa_binding())
+    assert session.keyspace is None
+    assert not any(str(s).startswith("CREATE") for s in session.executes)
+
+
+
+_TYPES_CFG = {"columns": {"id": {"is_key": True, "db_type": "BIGINT"},
+                          "hora": {"db_type": "TIME"}, "valor": {"db_type": "DEC(10,2)"},
+                          "quando": {"db_type": "TIMESTAMPTZ"}, "n": {"db_type": "SERIAL"}}}
+
+
+def _types_binding():
+    sample = pd.DataFrame({"id": ["1"], "hora": ["12:30:00"], "valor": ["1.5"],
+                           "quando": ["2023-01-01"], "n": ["1"], SOURCE_COLUMN: ["t"]})
+    return _bind_sample("tipos", dict(_TYPES_CFG, source="t"), sample, "t")
+
+
+def test_postgres_schema_differences_compares_the_canonical_written_type():
+    conn = _FakeConn()
+    conn.cur.table_shapes["tipos"] = TableShape(columns={
+        "id": ColumnShape("bigint"), "hora": ColumnShape("time without time zone"),
+        "valor": ColumnShape("numeric(10,2)"), "quando": ColumnShape("text"),
+        "n": ColumnShape("integer", True, True)}, primary_key=["id"])
+    assert _pg_sink(conn).schema_differences("tipos", _types_binding()) == TableDifferences(
+        "postgres", '"public"."tipos"',
+        ["column quando is text, the import writes timestamp with time zone"])
+
+
+def test_postgres_schema_differences_looks_each_type_up_once():
+    conn = _FakeConn()
+    conn.cur.table_shapes["tipos"] = TableShape(columns={"id": ColumnShape("bigint")},
+                                                primary_key=["id"])
+    sink = _pg_sink(conn)
+    sink.schema_differences("tipos", _types_binding())
+    sink.schema_differences("tipos_2", _types_binding())  # absent: no lookups at all
+    conn.cur.table_shapes["tipos_3"] = conn.cur.table_shapes["tipos"]
+    sink.schema_differences("tipos_3", _types_binding())
+    assert conn.cur.regtype_queries == 5

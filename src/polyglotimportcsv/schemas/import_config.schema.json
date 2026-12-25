@@ -61,13 +61,24 @@
       "additionalProperties": false
     },
     "columnEntry": {
-      "description": "Either a leaf columnSpec or a nested object (MongoDB subdocuments).",
+      "description": "A leaf columnSpec, a nested object (subdocument: MongoDB, or a Cassandra group), or an array of subdocuments (MongoDB only).",
       "oneOf": [
         { "$ref": "#/$defs/columnSpec" },
         {
           "type": "object",
           "minProperties": 1,
           "additionalProperties": { "$ref": "#/$defs/columnEntry" }
+        },
+        {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 1,
+          "items": {
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": { "$ref": "#/$defs/columnEntry" }
+          },
+          "description": "MongoDB only: an array of subdocuments; the one object is the item template. Rows sharing the entity's key become one document holding one item per row."
         }
       ]
     },
@@ -134,6 +145,15 @@
         "auto_map": {
           "type": "boolean",
           "description": "With 'columns' present, auto-map the whole source and let the manual entries override per column."
+        },
+        "key_template": {
+          "type": "string",
+          "pattern": "^([^{}]|\\{[A-Za-z_][A-Za-z0-9_]*\\})+$",
+          "description": "Redis only: key format; each {name} is replaced by the value of the is_key column whose target name is 'name'. Must use every is_key column."
+        },
+        "value_type": {
+          "enum": ["json", "hash"],
+          "description": "Redis only: how the non-key columns are stored. 'json' (default): one JSON string per key (SET). 'hash': one Redis hash per key, a field per non-key column (HSET); a cell with no value (an empty number, date or boolean) leaves its field out, an empty text stays as an empty field."
         }
       },
       "additionalProperties": false

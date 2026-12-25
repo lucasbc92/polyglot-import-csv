@@ -19,8 +19,10 @@ from polyglotimportcsv.config_parser import load_dbms_config
 from polyglotimportcsv.undo_journal import (
     BatchImage,
     BeforeImage,
+    DbmsDone,
     DbmsRolledBack,
     DbmsStarted,
+    JournalCorruptError,
     JournalHeader,
     RunJournal,
     find_journals,
@@ -143,6 +145,111 @@ def test_a_record_that_is_not_an_entry_ends_the_journal_and_is_cut_off(tmp_path,
     j.release()
 
 
+def _journal_with_a_corrupt_middle_record(tmp_path):
+    """Three records; the payload of the second is zeroed (same size, framing intact)."""
+    j = RunJournal.create(tmp_path, _header())
+    j.append(DbmsStarted("postgres"))
+    j.append(BatchImage("postgres", _image()))
+    j.append(DbmsDone("postgres"))
+    refs = j.refs()
+    j.release()
+    entries = j.path / "entries.bin"
+    data = bytearray(entries.read_bytes())
+    start = refs[1].offset
+    (size,) = uj._LEN.unpack(data[start:start + 8])
+    data[start + 8:start + 8 + size] = b"\x00" * size
+    entries.write_bytes(bytes(data))
+    return j, start
+
+
+def test_a_corrupt_record_followed_by_others_is_corruption_not_a_tail(tmp_path):
+    j, offset = _journal_with_a_corrupt_middle_record(tmp_path)
+    with pytest.raises(JournalCorruptError) as e:
+        RunJournal.open(j.path).refs()
+    assert e.value.offset == offset
+    assert e.value.path == j.path / "entries.bin"
+    assert f"corrupt at byte {offset}" in str(e.value)
+
+
+def test_append_never_truncates_a_corrupt_journal(tmp_path):
+    j, _ = _journal_with_a_corrupt_middle_record(tmp_path)
+    before = (j.path / "entries.bin").read_bytes()
+    again = RunJournal.open(j.path)
+    with pytest.raises(JournalCorruptError):
+        again.append(DbmsRolledBack("postgres"))
+    again.release()
+    assert (j.path / "entries.bin").read_bytes() == before
+
+
+@pytest.mark.parametrize("tail", [
+    b"\x00" * 64,  # the file grew, the data never reached the disk (NTFS, XFS)
+    uj._LEN.pack(40) + b"\x00" * 40 + b"\x00" * 64,  # size written, payload and more zero-filled
+])
+def test_a_zero_filled_tail_after_a_crash_is_a_torn_tail_not_corruption(tmp_path, tail):
+    j = RunJournal.create(tmp_path, _header())
+    j.append(DbmsStarted("postgres"))
+    j.release()
+    with open(j.path / "entries.bin", "ab") as f:
+        f.write(tail)
+    again = RunJournal.open(j.path)
+    assert [r.kind for r in again.refs()] == ["DbmsStarted"]
+    again.append(DbmsRolledBack("postgres"))
+    again.release()
+    assert [r.kind for r in RunJournal.open(j.path).refs()] == ["DbmsStarted", "DbmsRolledBack"]
+
+
+def test_a_bad_record_followed_by_zeros_and_then_data_is_still_corruption(tmp_path):
+    j, offset = _journal_with_a_corrupt_middle_record(tmp_path)
+    with pytest.raises(JournalCorruptError):
+        RunJournal.open(j.path).refs()
+
+
+def test_try_lock_takes_a_pending_journal_and_makes_it_running(tmp_path):
+    j = RunJournal.create(tmp_path, _header())
+    j.release()
+    again = RunJournal.open(j.path)
+    assert again.try_lock()
+    assert again.try_lock()  # already held by this object
+    pending, running = find_journals(tmp_path)
+    assert pending == [] and [r.header.run_id for r in running] == ["run-1"]
+    again.release()
+    assert [p.header.run_id for p in find_journals(tmp_path)[0]] == ["run-1"]
+
+
+def test_try_lock_fails_while_another_handle_holds_it(tmp_path):
+    j = RunJournal.create(tmp_path, _header())
+    j.release()
+    a = RunJournal.open(j.path)
+    assert a.try_lock()
+    assert RunJournal.open(j.path).try_lock() is False
+    a.release()
+
+
+def test_try_lock_on_a_folder_whose_header_is_gone_is_false_and_holds_nothing(tmp_path):
+    j = RunJournal.create(tmp_path, _header())
+    j.release()
+    (j.path / "header.json").unlink()
+    assert not RunJournal(j.path, j.header).try_lock()
+    assert not RunJournal(j.path, j.header).try_lock()
+    assert not uj._is_locked(j.path)
+
+
+def test_try_lock_on_a_folder_that_is_gone_is_false(tmp_path):
+    j = RunJournal.create(tmp_path, _header())
+    j.delete()
+    assert RunJournal(j.path, j.header).try_lock() is False
+
+
+def test_rolling_back_marker(tmp_path):
+    j = RunJournal.create(tmp_path, _header())
+    assert not j.is_rolling_back()
+    j.mark_rolling_back()
+    assert j.is_rolling_back()
+    assert (j.path / uj.ROLLING_BACK).exists()
+    j.delete()
+    assert not j.path.exists()
+
+
 def test_a_journal_held_by_a_live_run_is_running_not_pending(tmp_path):
     live = RunJournal.create(tmp_path, _header("live"))
     pending, running = find_journals(tmp_path)
@@ -192,6 +299,41 @@ def test_a_run_killed_by_the_os_leaves_a_pending_journal(tmp_path):
     while not find_pending(tmp_path) and time.monotonic() < deadline:
         time.sleep(0.1)
     assert [j.header.run_id for j in find_pending(tmp_path)] == ["child"]
+
+
+_ROLLBACK_CHILD = """
+import sys
+from polyglotimportcsv.undo_journal import RunJournal
+journal = RunJournal.open(sys.argv[1])
+assert journal.try_lock()
+journal.mark_rolling_back()
+print("ready", flush=True)
+sys.stdin.readline()
+"""
+
+
+def test_a_journal_locked_by_another_process_cannot_be_locked(tmp_path):
+    j = RunJournal.create(tmp_path, _header())
+    j.release()
+    src = str(Path(__file__).resolve().parents[1] / "src")
+    env = {**os.environ, "PYTHONPATH": src + os.pathsep + os.environ.get("PYTHONPATH", "")}
+    child = subprocess.Popen(
+        [sys.executable, "-c", _ROLLBACK_CHILD, str(j.path)],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env, text=True,
+    )
+    try:
+        assert child.stdout.readline().strip() == "ready"
+        mine = RunJournal.open(j.path)
+        assert mine.try_lock() is False
+        assert mine.is_rolling_back()
+    finally:
+        child.stdin.close()
+        child.wait(timeout=30)
+    deadline = time.monotonic() + 10
+    while not mine.try_lock() and time.monotonic() < deadline:
+        time.sleep(0.1)
+    assert mine._lock_fh is not None
+    mine.release()
 
 
 def test_a_torn_header_is_skipped_with_a_warning_naming_the_folder(tmp_path, caplog):

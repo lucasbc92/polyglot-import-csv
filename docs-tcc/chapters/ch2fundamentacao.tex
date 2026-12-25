@@ -26,7 +26,7 @@ suas categorias de dados diferem em volume de escrita, frequência de leitura, n
 consistência e estrutura dos registros. A Figura~\ref{fig:polyglot-ecommerce} associa cada
 categoria ao tipo de SGBD que a atende melhor, conforme descrito a seguir.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
   \centering
   \includegraphics[width=14cm]{images/figure1-polyglot-ecommerce}
   \caption{Exemplo de aplicação da persistência poliglota em um e-commerce.}
@@ -69,7 +69,7 @@ Este trabalho adota a classificação de \citeonline{hecht2011nosql}, que divide
 NoSQL em quatro tipos, segundo o modelo de dados: chave-valor, colunar, de documentos e de
 grafos. A Figura~\ref{fig:nosql-models} ilustra os quatro, descritos a seguir.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
   \centering
   \includegraphics[width=14cm]{images/figure2-nosql-data-models}
   \caption{Modelos de dados NoSQL.}
@@ -88,7 +88,7 @@ cargo da aplicação. O Redis, que mantém os dados em memória e os persiste em
 exemplo. A Figura~\ref{fig:nosql-keyvalue} mostra um carrinho de compras e uma sessão de
 usuário, cada um sob a sua chave.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
   \centering
   \includegraphics[width=11cm]{images/figure3-nosql-keyvalue}
   \caption{Modelo chave-valor: chaves apontando para valores arbitrários (Redis).}
@@ -108,7 +108,7 @@ relacionamentos nem integridade referencial. A Figura~\ref{fig:nosql-columnar} m
 registro de atividades em que cada chave de linha (\texttt{user\_id}) agrupa eventos
 ordenados pelo instante.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
   \centering
   \includegraphics[width=11cm]{images/figure4-nosql-columnar}
   \caption{Modelo colunar: chaves de linha e famílias de colunas (Cassandra).}
@@ -126,7 +126,7 @@ mesma coleção, inclusive subdocumentos aninhados. O MongoDB, exemplo dessa cat
 Figura~\ref{fig:nosql-document} mostra uma coleção de produtos com os subdocumentos
 \texttt{category} e \texttt{stock}.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
   \centering
   \includegraphics[width=9cm]{images/figure5-nosql-document}
   \caption{Modelo de documento: documentos autocontidos com campos variáveis (MongoDB).}
@@ -145,7 +145,7 @@ se ainda não existirem. A Figura~\ref{fig:nosql-graph} mostra nós \texttt{User
 \texttt{Product} ligados por arestas \texttt{PURCHASED}, \texttt{VIEWED} e
 \texttt{SIMILAR\_TO}.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
   \centering
   \includegraphics[width=12cm]{images/figure6-nosql-graph}
   \caption{Modelo de grafo: nós e arestas tipadas com propriedades (Neo4j).}

@@ -18,9 +18,11 @@ from __future__ import annotations
 
 import copy
 import json
+import os
+import re
 from importlib import resources
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Tuple, Union
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple, Union
 
 import jsonschema
 import yaml
@@ -78,8 +80,70 @@ def load_dbms_config(path: Union[str, Path]) -> Dict[str, Any]:
             f"({_LEGACY_DBMS_CONFIG_NAME} was renamed to dbms_config.json in 1.1.0)"
         )
     data = read_config_file(path, "DBMS config")
+    data = _expand_dbms_config(data, os.environ)
     validate_dbms_config(data)
+    _check_cassandra_credentials(data)
     return data
+
+
+#: ``$${`` (a literal ``${``), ``${NAME}`` (a variable) or any other ``${`` (malformed).
+_ENV_REF = re.compile(r"\$\$\{|\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$\{")
+
+
+def expand_env(data: Any, environ: Mapping[str, str], where: str = "") -> Any:
+    """Return a copy of ``data`` with ``${NAME}`` in every string value replaced.
+
+    Keys and non-string values are left alone. ``$${`` writes a literal ``${``.
+    An unset variable or a malformed reference raises ``ConfigError`` naming the
+    variable and ``where`` (the dotted path), never the value.
+    """
+    if isinstance(data, dict):
+        return {k: expand_env(v, environ, f"{where}.{k}" if where else str(k))
+                for k, v in data.items()}
+    if isinstance(data, list):
+        return [expand_env(v, environ, f"{where}[{i}]") for i, v in enumerate(data)]
+    if not isinstance(data, str):
+        return data
+
+    def replace(m: "re.Match[str]") -> str:
+        if m.group(0) == "$${":
+            return "${"
+        name = m.group(1)
+        if name is None:
+            raise ConfigError(
+                f"Malformed variable reference in {where}; write ${{NAME}}, "
+                f"or $${{ for a literal ${{."
+            )
+        if name not in environ:
+            raise ConfigError(f"Environment variable {name} is not set (used in {where}).")
+        return environ[name]
+
+    return _ENV_REF.sub(replace, data)
+
+
+def _expand_dbms_config(data: Any, environ: Mapping[str, str]) -> Any:
+    """``expand_env`` over the DBMS config, except each DBMS's ``start`` hints: they are
+    printed when the DBMS is down, so they keep ``${NAME}`` (also the shell-ready form)."""
+    if not isinstance(data, dict):
+        return expand_env(data, environ)
+    out: Dict[str, Any] = {}
+    for dbms, entry in data.items():
+        if isinstance(entry, dict):
+            out[dbms] = {key: value if key == "start" else expand_env(value, environ, f"{dbms}.{key}")
+                         for key, value in entry.items()}
+        else:
+            out[dbms] = expand_env(entry, environ, str(dbms))
+    return out
+
+
+def _check_cassandra_credentials(data: Dict[str, Any]) -> None:
+    conn = (data.get("cassandra") or {}).get("connection") or {}
+    for have, missing in (("user", "password"), ("password", "user")):
+        if have in conn and missing not in conn:
+            raise ConfigError(
+                f"cassandra.connection.{have} is set but cassandra.connection.{missing} "
+                f"is not; give both or neither."
+            )
 
 
 def load_import_config(path: Union[str, Path]) -> Dict[str, Any]:
@@ -92,16 +156,20 @@ def load_import_config(path: Union[str, Path]) -> Dict[str, Any]:
 _ALTERNATIVES = ("oneOf", "anyOf")
 
 
-def _branch_rank(errors: List[jsonschema.ValidationError]) -> Tuple[int, int, int]:
+def _branch_rank(errors: List[jsonschema.ValidationError]) -> Tuple[int, int, int, int]:
     """Order the failed branches of a oneOf/anyOf, most likely intended first.
 
-    The branch the author meant is the one with the fewest failures; on a tie,
-    the one whose failures go deepest into the instance, then the one with
-    fewer failures that are themselves just another oneOf/anyOf.
+    A branch whose only failure is the value's own type (an object where the
+    branch wants an array) was not meant and goes last. Otherwise the branch the
+    author meant is the one with the fewest failures; on a tie, the one whose
+    failures go deepest into the instance, then the one with fewer failures that
+    are themselves just another oneOf/anyOf.
     """
+    wrong_type = len(errors) == 1 and errors[0].validator == "type" \
+        and not errors[0].relative_path
     deepest = max(len(error.path) for error in errors)
     vague = sum(error.validator in _ALTERNATIVES for error in errors)
-    return (len(errors), -deepest, vague)
+    return (int(wrong_type), len(errors), -deepest, vague)
 
 
 def _most_useful_error(
@@ -166,8 +234,8 @@ def merge_configs(
     for dbms in import_dbms:
         entry = copy.deepcopy(import_cfg[dbms])
         dbms_entry = dbms_cfg.get(dbms) or {}
-        # Connection settings (and postgres 'schema') come from the DBMS config.
-        for key in ("connection", "schema"):
+        # Connection settings (postgres 'schema', cassandra 'replication') come from the DBMS config.
+        for key in ("connection", "schema", "replication"):
             if key in dbms_entry:
                 entry[key] = copy.deepcopy(dbms_entry[key])
         merged[dbms] = entry

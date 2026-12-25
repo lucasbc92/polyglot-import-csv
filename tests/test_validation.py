@@ -1,5 +1,7 @@
 """validate_dbms_entities: per-entity columns, filters, keys, relationships."""
 
+import logging
+
 import pandas as pd
 import pytest
 
@@ -210,18 +212,6 @@ def test_validate_headers_only_checks_the_requested_dbms():
     validate_headers(cfg, {"s": ["a"]}, (), ["mongodb"])
 
 
-@pytest.mark.parametrize("dbms", ["redis", "neo4j"])
-def test_kv_and_graph_entities_need_exactly_one_key(dbms):
-    none = _be("t", {"columns": {"a": {}}}, ["a", "_source"])
-    with pytest.raises(MappingError, match="Entity 't' in '%s' must have exactly one is_key column" % dbms):
-        validate_dbms_entities(dbms, {}, {"t": none})
-    two = _be("t", {"columns": {"a": {"is_key": True}, "b": {"is_key": True}}}, ["a", "b", "_source"])
-    with pytest.raises(MappingError, match="exactly one is_key"):
-        validate_dbms_entities(dbms, {}, {"t": two})
-    one = _be("t", {"columns": {"a": {"is_key": True}, "b": {}}}, ["a", "b", "_source"])
-    validate_dbms_entities(dbms, {}, {"t": one})
-
-
 def test_cassandra_does_not_need_a_key_column():
     cfg = {"columns": {"a": {}}, "cassandra_partition": ["a"]}
     validate_dbms_entities("cassandra", {}, {"t": _be("t", cfg, ["a", "_source"])})
@@ -287,3 +277,212 @@ def test_neo4j_relationship_resolves_a_csv_column_key_in_the_from_source():
                       ["user_id", "_source"])
     with pytest.raises(MappingError, match="product_id"):
         validate_dbms_entities("neo4j", bcfg, {"User": frm_missing, "Product": to})
+
+
+# -- composite keys and key_template ------------------------------------------------
+
+
+def _one(dbms, name, cfg, columns):
+    validate_dbms_entities(dbms, {"entities": {name: cfg}}, {name: _be(name, cfg, columns)})
+
+
+def test_redis_and_neo4j_accept_composite_key():
+    cfg = {"columns": {"rua": {"is_key": True}, "n": {"is_key": True}, "cidade": {}}}
+    for dbms in ("redis", "neo4j"):
+        _one(dbms, "E", cfg, ["rua", "n", "cidade", "_source"])
+
+
+def test_redis_and_neo4j_still_need_a_key():
+    cfg = {"columns": {"rua": {}}}
+    for dbms in ("redis", "neo4j"):
+        with pytest.raises(
+            MappingError, match=f"Entity 'E' in '{dbms}' must have at least one is_key column"
+        ):
+            _one(dbms, "E", cfg, ["rua", "_source"])
+
+
+def test_key_template_only_in_redis():
+    cfg = {"key_template": "p:{cpf}", "columns": {"cpf": {"is_key": True}}}
+    with pytest.raises(
+        MappingError, match="Entity 'P' in 'neo4j': key_template is only valid for Redis entities"
+    ):
+        _one("neo4j", "P", cfg, ["cpf", "_source"])
+
+
+def test_key_template_unknown_placeholder():
+    cfg = {"key_template": "p:{doc}", "columns": {"doc": {"is_key": True, "schema_column": "cpf"}}}
+    with pytest.raises(
+        MappingError, match=r"key_template names 'doc', which is not an is_key column \(is_key: cpf\)"
+    ):
+        _one("redis", "P", cfg, ["doc", "_source"])
+
+
+def test_key_template_uses_target_name():
+    cfg = {"key_template": "p:{cpf}:{cpf}",
+           "columns": {"doc": {"is_key": True, "schema_column": "cpf"}}}
+    _one("redis", "P", cfg, ["doc", "_source"])
+
+
+def test_key_template_must_use_every_key():
+    cfg = {"key_template": "v:{loja}", "columns": {"loja": {"is_key": True}, "data": {"is_key": True}}}
+    with pytest.raises(MappingError, match="key_template must use every is_key column; missing: data"):
+        _one("redis", "V", cfg, ["loja", "data", "_source"])
+
+
+def test_redis_collision_warning(caplog):
+    a = {"columns": {"cpf": {"is_key": True}}}
+    b = {"columns": {"cpf": {"is_key": True}}}
+    cols = ["cpf", "_source"]
+    with caplog.at_level(logging.WARNING):
+        validate_dbms_entities("redis", {"entities": {"A": a, "B": b}},
+                               {"A": _be("A", a, cols), "B": _be("B", b, cols)})
+    assert "Redis entities A, B have no key_template" in caplog.text
+
+
+# -- Redis value_type -----------------------------------------------------------------
+
+
+def test_value_type_only_in_redis():
+    cfg = {"value_type": "hash", "columns": {"cpf": {"is_key": True}, "nome": {}}}
+    with pytest.raises(
+        MappingError, match="Entity 'P' in 'neo4j': value_type is only valid for Redis entities"
+    ):
+        _one("neo4j", "P", cfg, ["cpf", "nome", "_source"])
+
+
+def test_hash_needs_a_non_key_column():
+    cfg = {"value_type": "hash", "columns": {"cpf": {"is_key": True}}}
+    with pytest.raises(
+        MappingError, match="Entity 'P' in 'redis': a hash needs at least one non-key column"
+    ):
+        _one("redis", "P", cfg, ["cpf", "_source"])
+
+
+@pytest.mark.parametrize("value_type", ["json", "hash"])
+def test_redis_accepts_value_type(value_type):
+    cfg = {"value_type": value_type, "columns": {"cpf": {"is_key": True}, "nome": {}}}
+    _one("redis", "P", cfg, ["cpf", "nome", "_source"])
+
+
+def test_json_with_only_key_columns_still_accepted():
+    _one("redis", "P", {"value_type": "json", "columns": {"cpf": {"is_key": True}}},
+         ["cpf", "_source"])
+
+
+def test_hash_check_sees_auto_mapped_columns():
+    # BoundEntity.cfg holds the expanded columns: auto_map listed only the key.
+    from polyglotimportcsv.mapping_resolver import expand_entity_columns
+    from polyglotimportcsv.sources import SourceData
+    df = pd.DataFrame({"cpf": ["1"], "nome": ["Ana"]})
+    src = SourceData(name="p", df=df, kinds={c: "string" for c in df}, file_header=list(df))
+    cfg = {"auto_map": True, "value_type": "hash", "columns": {"cpf": {"is_key": True}}}
+    cfg = {**cfg, "columns": expand_entity_columns("P", cfg, src)}
+    _one("redis", "P", cfg, ["cpf", "nome", "_source"])
+
+
+def test_no_collision_warning_with_one_entity_or_templates(caplog):
+    plain = {"columns": {"cpf": {"is_key": True}}}
+    templ = {"key_template": "b:{cpf}", "columns": {"cpf": {"is_key": True}}}
+    cols = ["cpf", "_source"]
+    with caplog.at_level(logging.WARNING):
+        _one("redis", "A", plain, cols)
+        validate_dbms_entities("redis", {"entities": {"A": plain, "B": templ}},
+                               {"A": _be("A", plain, cols), "B": _be("B", templ, cols)})
+    assert "key_template" not in caplog.text
+
+
+def test_validate_headers_auto_map_with_key_template():
+    config = {"sources": {"pessoas": "pessoas.csv"},
+              "redis": {"entities": {"pessoa": {
+                  "source": "pessoas", "auto_map": True, "key_template": "pessoa:{cpf}",
+                  "columns": {"cpf": {"is_key": True}}}}}}
+    validate_headers(config, {"pessoas": ["cpf", "nome", "dn", "rua", "n", "cidade"]}, (), ["redis"])
+
+
+def test_neo4j_relationship_needs_every_part_of_a_composite_key():
+    end = _be("Endereco", {"columns": {"rua": {"is_key": True}, "n": {"is_key": True},
+                                       "cidade": {"is_key": True}}}, ["rua", "n", "cidade", "_source"])
+    pessoa = _be("Pessoa", {"columns": {"cpf": {"is_key": True}}}, ["cpf", "rua", "cidade", "_source"])
+    bcfg = {"relationships": {"MORA_EM": {"from": "Pessoa", "to": "Endereco"}}}
+    with pytest.raises(MappingError, match="Neo4j relationship 'MORA_EM': key column 'n' of entity "
+                                           "'Endereco' not in the source of 'Pessoa'"):
+        validate_dbms_entities("neo4j", bcfg, {"Pessoa": pessoa, "Endereco": end})
+
+
+def test_cassandra_accepts_groups():
+    cfg = {"cassandra_partition": ["cpf"],
+           "columns": {"cpf": {}, "endereco": {"rua": {}, "n": {}}}}
+    validate_dbms_entities("cassandra", {}, {"pessoa": _be("pessoa", cfg, ["cpf", "rua", "n", "_source"])})
+
+
+@pytest.mark.parametrize("key", ["cassandra_partition", "cassandra_cluster"])
+def test_cassandra_key_inside_a_group_is_refused(key):
+    cfg = {"cassandra_partition": ["nome"], "columns": {"doc": {"cpf": {}}, "nome": {}}}
+    cfg[key] = ["cpf"]
+    with pytest.raises(MappingError, match="Cassandra key column 'cpf' of entity 'pessoa' "
+                                           "must be a top-level column, not inside a group"):
+        validate_dbms_entities("cassandra", {}, {"pessoa": _be("pessoa", cfg, ["cpf", "nome", "_source"])})
+
+
+@pytest.mark.parametrize("dbms", ["postgres", "redis", "neo4j"])
+def test_other_flat_dbms_still_refuse_groups(dbms):
+    cfg = {"columns": {"id": {"is_key": True}, "g": {"a": {}}}}
+    with pytest.raises(MappingError, match="uses nested columns"):
+        validate_dbms_entities(dbms, {}, {"t": _be("t", cfg, ["id", "a", "_source"])})
+
+
+# -- MongoDB arrays -------------------------------------------------------------------
+
+ARRAY_CFG = {"columns": {"order_number": {"is_key": True}, "user_id": {},
+                         "itens": [{"product_id": {}, "quantity": {}}]}}
+ARRAY_COLS = ["order_number", "user_id", "product_id", "quantity", "_source"]
+
+
+def test_mongodb_accepts_an_array():
+    _one("mongodb", "O", ARRAY_CFG, ARRAY_COLS)
+
+
+@pytest.mark.parametrize("dbms", ["postgres", "cassandra", "redis", "neo4j"])
+def test_array_refused_outside_mongodb(dbms):
+    with pytest.raises(MappingError, match=f"Entity 'O' in '{dbms}' uses an array of "
+                       r"subdocuments \('itens'\); only MongoDB supports arrays"):
+        _one(dbms, "O", ARRAY_CFG, ARRAY_COLS)
+
+
+def test_only_one_array_per_entity():
+    cfg = {"columns": {**ARRAY_CFG["columns"], "pagamentos": [{"user_id": {}}]}}
+    with pytest.raises(MappingError, match=r"more than one array \(itens, pagamentos\)"):
+        _one("mongodb", "O", cfg, ARRAY_COLS)
+
+
+def test_array_must_be_top_level():
+    cfg = {"columns": {"order_number": {"is_key": True}, "pedido": {"itens": [{"product_id": {}}]}}}
+    with pytest.raises(MappingError, match="array 'pedido.itens' must be a top-level field"):
+        _one("mongodb", "O", cfg, ARRAY_COLS)
+
+
+def test_no_array_inside_items():
+    cfg = {"columns": {"order_number": {"is_key": True},
+                       "itens": [{"product_id": {}, "sub": [{"quantity": {}}]}]}}
+    with pytest.raises(MappingError, match="array 'itens' has an array inside its items"):
+        _one("mongodb", "O", cfg, ARRAY_COLS)
+
+
+def test_key_inside_items_refused():
+    cfg = {"columns": {"order_number": {"is_key": True}, "itens": [{"product_id": {"is_key": True}}]}}
+    with pytest.raises(MappingError, match="must be at the top level of the document"):
+        _one("mongodb", "O", cfg, ARRAY_COLS)
+
+
+def test_unknown_column_inside_items_refused():
+    cfg = {"columns": {"order_number": {"is_key": True}, "itens": [{"nope": {}}]}}
+    with pytest.raises(MappingError, match="unknown column: nope"):
+        _one("mongodb", "O", cfg, ARRAY_COLS)
+
+
+def test_parent_field_named_like_the_array_refused():
+    cfg = {"columns": {"order_number": {"is_key": True}, "user_id": {"schema_column": "itens"},
+                       "itens": [{"product_id": {}}]}}
+    with pytest.raises(MappingError, match="field 'user_id' is written as 'itens', the name of "
+                       "the array"):
+        _one("mongodb", "O", cfg, ARRAY_COLS)

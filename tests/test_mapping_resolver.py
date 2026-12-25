@@ -97,3 +97,36 @@ def test_manual_only_columns_returns_copy_not_original(sources):
     cols = expand_entity_columns("stock", ecfg, sources["stock"])
     cols["product_id"] = "mutated"
     assert ecfg["columns"]["product_id"] == {"is_key": True}
+
+
+# -- auto_map with a MongoDB array ----------------------------------------------------
+
+
+def _orders_source():
+    df = pd.DataFrame({"order_number": ["1"], "user_id": ["u"], "order_date": ["d"],
+                       "product_id": ["p"], "qty": ["2"]})
+    return SourceData(name="s", df=df, kinds={c: "string" for c in df}, file_header=list(df))
+
+
+def test_auto_map_with_an_array_does_not_repeat_item_columns():
+    cfg = {"auto_map": True, "columns": {
+        "pedido": {"csv_column": "order_number", "is_key": True},
+        "itens": [{"product_id": {}, "quantidade": {"csv_column": "qty"}}]}}
+    cols = expand_entity_columns("o", cfg, _orders_source())
+    assert set(cols) == {"pedido", "itens", "user_id", "order_date"}
+    assert cols["itens"] == cfg["columns"]["itens"]
+
+
+def test_auto_map_without_an_array_is_unchanged():
+    cfg = {"auto_map": True, "columns": {"pedido": {"csv_column": "order_number", "is_key": True}}}
+    cols = expand_entity_columns("o", cfg, _orders_source())
+    assert set(cols) == {"pedido", "order_number", "user_id", "order_date", "product_id", "qty"}
+
+
+def test_auto_map_with_an_array_leaves_a_bad_csv_index_to_validation():
+    # Validation reports it as a MappingError, as without auto_map; expanding must not crash.
+    cfg = {"auto_map": True, "columns": {
+        "order_number": {"is_key": True}, "itens": [{"product_id": {"csv_column": 99}}]}}
+    cols = expand_entity_columns("o", cfg, _orders_source())
+    assert cols["itens"] == cfg["columns"]["itens"]
+    assert set(cols) == {"order_number", "itens", "user_id", "order_date", "product_id", "qty"}

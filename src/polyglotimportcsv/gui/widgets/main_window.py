@@ -52,7 +52,7 @@ _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 _LOG_SEARCH_LIMIT = 4096
 IDLE_STATUS = "Ready — no import running"
 INVALID_EDIT_STATUS = "Invalid command: unclosed quotes"
-CHECK_OK_STATUS = "All DBMSs are answering"
+CHECK_OK_STATUS = "All DBMSs are ready"
 CHECK_FAILED_STATUS = "Check failed — see the console"
 #: Form fields whose errors block "Check DBMSs"; the other fields concern
 #: the CSV sources, which the check does not read.

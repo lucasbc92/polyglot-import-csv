@@ -1,0 +1,20 @@
+{
+  "sources": {
+    "itens_pedido": "itens_pedido.csv"
+  },
+  "mongodb": {
+    "entities": {
+      "pedidos": {
+        "source": "itens_pedido",
+        "columns": {
+          "order_number": { "is_key": true },
+          "user_id": {},
+          "order_date": {},
+          "itens": [
+            { "product_id": {}, "quantity": {}, "price": {} }
+          ]
+        }
+      }
+    }
+  }
+}

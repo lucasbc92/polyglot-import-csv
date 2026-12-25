@@ -20,6 +20,9 @@ from typing import Dict, List, Optional, Tuple
 from polyglotimportcsv.benchmark_io import write_json_and_csv
 
 PHASES = ("infer", "validate", "write", "journal", "rollback")
+#: The DBMS check before a real import (TCP + login), one record per DBMS. Benchmark
+#: totals leave it out: it is measured on its own (benchmarks/v6).
+CHECK_PHASE = "check"
 
 
 @dataclass

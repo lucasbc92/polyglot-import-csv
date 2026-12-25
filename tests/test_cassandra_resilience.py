@@ -160,3 +160,33 @@ def test_session_pins_protocol_v4(monkeypatch):
     monkeypatch.setattr(cluster_mod, "Cluster", FakeCluster)
     ci._default_cassandra_session({})
     assert built.get("protocol_version") == 4
+
+
+def _fake_cluster(monkeypatch):
+    cluster_mod = pytest.importorskip("cassandra.cluster")
+    built = {}
+
+    class FakeCluster:
+        def __init__(self, hosts, **kwargs):
+            built.update(kwargs)
+
+        def connect(self):
+            return type("S", (), {})()
+
+    monkeypatch.setattr(cluster_mod, "Cluster", FakeCluster)
+    return built
+
+
+def test_session_authenticates_with_user_and_password(monkeypatch):
+    from cassandra.auth import PlainTextAuthProvider
+    built = _fake_cluster(monkeypatch)
+    ci._default_cassandra_session({"user": "u", "password": "p"})
+    provider = built["auth_provider"]
+    assert isinstance(provider, PlainTextAuthProvider)
+    assert (provider.username, provider.password) == ("u", "p")
+
+
+def test_session_without_credentials_sends_no_auth_provider(monkeypatch):
+    built = _fake_cluster(monkeypatch)
+    ci._default_cassandra_session({})
+    assert "auth_provider" not in built

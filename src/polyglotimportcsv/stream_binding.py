@@ -24,6 +24,7 @@ class EntityBinding:
     cfg: Dict[str, Any]
     kinds: Dict[str, str]
     source_name: str
+    entity: str = ""
 
 
 def _bind_from_source(
@@ -38,7 +39,7 @@ def _bind_from_source(
     cfg.pop("source", None)
     cfg.pop("csv_columns", None)
     cfg.pop("auto_map", None)
-    return EntityBinding(cfg=cfg, kinds=src.kinds, source_name=source_name)
+    return EntityBinding(cfg=cfg, kinds=src.kinds, source_name=source_name, entity=ename)
 
 
 def entity_source_names(ename: str, ecfg: Dict[str, Any]) -> List[str]:

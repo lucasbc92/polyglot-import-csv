@@ -29,6 +29,8 @@ from polyglotimportcsv.config_parser import load_config
 from polyglotimportcsv.runner import run_check, run_import, run_rollback
 from polyglotimportcsv.stream_runner import StreamCounts
 from polyglotimportcsv.stream_source import chunk_rows
+from polyglotimportcsv import undo_journal as uj
+from polyglotimportcsv.business_exception import JournalCorruptError
 from polyglotimportcsv.undo_journal import (
     BatchImage,
     BeforeImage,
@@ -391,6 +393,8 @@ def test_metrics_have_infer_validate_and_one_write_per_dbms(tmp_path):
     run_import(cfg, sink_factories=_factories(), collector=collector, rollback=False)
 
     assert [(m.dbms, m.entity, m.phase, m.rows) for m in collector.entries()] == [
+        ("postgres", "*", "check", 0),
+        ("redis", "*", "check", 0),
         ("(sources)", "*", "infer", 10),
         ("(all)", "*", "validate", 10),
         ("postgres", "*", "write", 10),
@@ -590,6 +594,31 @@ def test_a_real_import_stops_before_reading_data_when_a_dbms_is_down(monkeypatch
     monkeypatch.setattr(runner, "run_stream_import", _must_not_run)
     with pytest.raises(DbmsUnavailableError, match=r"postgres \(down\)"):
         run_import(CFG, only=["postgres"], sink_factories=_factories())
+
+
+def test_the_check_prints_starting_and_refused_with_their_hints(tmp_path, monkeypatch, capsys):
+    from redis.exceptions import AuthenticationError
+
+    def login(dbms, entry, timeout=5.0):
+        if dbms == "redis":
+            raise AuthenticationError("invalid password")
+        raise OSError("reset")
+
+    monkeypatch.setattr("polyglotimportcsv.dbms_check.login", login)
+    with pytest.raises(DbmsUnavailableError, match=r"postgres \(starting\).*redis \(refused\)"):
+        run_import(_events(tmp_path), sink_factories=_factories())
+    out = capsys.readouterr().out
+    assert "starting" in out and "refused" in out
+    assert "Not ready yet:" in out and "Fix the connection settings in" in out
+    assert "postgres: accepts connections but is not ready yet (reset)" in out
+
+
+def test_an_import_records_a_check_phase_per_dbms(tmp_path):
+    collector = MetricsCollector()
+    run_import(_events(tmp_path), sink_factories=_factories(), collector=collector)
+    checks = [m for m in collector.entries() if m.phase == "check"]
+    assert sorted(m.dbms for m in checks) == ["postgres", "redis"]
+    assert all(m.rows == 0 and m.entity == "*" and m.seconds >= 0 for m in checks)
 
 
 def test_the_write_passes_a_preview_to_the_orchestrator(monkeypatch, capsys):
@@ -993,7 +1022,8 @@ def test_run_rollback_undoes_every_pending_journal_newest_first(tmp_path):
     order = []
 
     def build(dbms_cfg):
-        order.append(find_pending(journal_root())[-1].header.run_id)
+        # the rollback holds every journal it undoes: they count as running meanwhile
+        order.append(find_journals(journal_root())[1][-1].header.run_id)
         return _FakeSink("postgres", [])
 
     results = run_rollback(cfg, sink_factories={"postgres": build})
@@ -1056,3 +1086,396 @@ def test_a_journal_that_cannot_be_removed_after_the_rollback_is_reported(tmp_pat
     monkeypatch.setattr(RunJournal, "delete", refuse)
     run_rollback(cfg, sink_factories=_factories())
     assert "could not be removed" in caplog.text and str(journal.path) in caplog.text
+
+
+# --- project 6: the rollback locks its journals; corrupt and unreadable journals ---
+
+
+def _hold_as_rollback(journal):
+    """Another --rollback holding ``journal``: locked, with its marker."""
+    other = RunJournal.open(journal.path)
+    assert other.try_lock()
+    other.mark_rolling_back()
+    return other
+
+
+def _corrupt(journal):
+    """Zero the payload of the first record; more records follow, so it is corruption."""
+    entries = journal.path / "entries.bin"
+    data = bytearray(entries.read_bytes())
+    (size,) = uj._LEN.unpack(data[:8])
+    data[8:8 + size] = b"\x00" * size
+    entries.write_bytes(bytes(data))
+
+
+def test_run_rollback_refuses_while_another_rollback_holds_a_journal(tmp_path):
+    cfg = _events(tmp_path)
+    j = _pending(cfg)
+    other = _hold_as_rollback(j)
+    built = []
+    with pytest.raises(ImportExecutionError, match="Another rollback is running"):
+        run_rollback(cfg, sink_factories=_factories(built=built))
+    assert built == []
+    other.release()
+    assert [r.ok for r in run_rollback(cfg, sink_factories=_factories(built=built))] == [True]
+    assert built == ["postgres"] and _journal_is_empty()
+
+
+def test_an_import_refuses_while_a_rollback_runs_with_the_rollback_wording(tmp_path):
+    cfg = _events(tmp_path)
+    other = _hold_as_rollback(_pending(cfg))
+    built = []
+    with pytest.raises(ImportExecutionError, match="Another rollback is running"):
+        run_import(cfg, sink_factories=_factories(built=built))
+    assert built == []
+    other.release()
+
+
+def test_run_rollback_skips_a_journal_another_rollback_just_finished(tmp_path, monkeypatch):
+    import shutil
+
+    cfg = _events(tmp_path)
+    old = _pending(cfg, run_id="20261205-101010-aaaaaa")
+    _pending(cfg, run_id="20261205-111111-bbbbbb")
+    real = RunJournal.try_lock
+
+    def racing(self):
+        if self.header.run_id == old.header.run_id:
+            shutil.rmtree(self.path)  # the other --rollback finished it and deleted it
+            return False
+        return real(self)
+
+    monkeypatch.setattr(RunJournal, "try_lock", racing)
+    built = []
+    results = run_rollback(cfg, sink_factories=_factories(built=built))
+    assert [r.ok for r in results] == [True] and built == ["postgres"]
+    assert _journal_is_empty()
+
+
+def _assert_pending_and_unmarked(journal):
+    pending, running = find_journals(journal_root())
+    assert [j.header.run_id for j in pending] == [journal.header.run_id] and running == []
+    assert not (journal.path / uj.ROLLING_BACK).exists()
+
+
+def test_run_rollback_releases_every_lock_after_success_failure_and_error(tmp_path):
+    cfg = _events(tmp_path)
+    j = _pending(cfg)
+    run_rollback(cfg, sink_factories=_factories())
+    assert not j.path.exists()
+
+    j = _pending(cfg)
+
+    def refuse(dbms_cfg):
+        raise ConnectionError("refused")
+
+    with pytest.raises(ImportExecutionError, match="Still pending"):
+        run_rollback(cfg, sink_factories={"postgres": refuse})
+    _assert_pending_and_unmarked(j)
+
+    class _Broken(dict):
+        def __getitem__(self, key):
+            raise RuntimeError("factories broke")
+
+    with pytest.raises(ImportExecutionError, match="Still pending"):
+        run_rollback(cfg, sink_factories=_Broken(postgres=None))
+    _assert_pending_and_unmarked(j)
+
+    def explode(*args, **kwargs):
+        raise RuntimeError("bug")
+
+    import polyglotimportcsv.runner as runner_module
+    real = runner_module.rollback_run
+    runner_module.rollback_run = explode
+    try:
+        with pytest.raises(RuntimeError, match="bug"):
+            run_rollback(cfg, sink_factories=_factories())
+    finally:
+        runner_module.rollback_run = real
+    _assert_pending_and_unmarked(j)
+
+
+@pytest.mark.parametrize("where", ["try_lock", "mark_rolling_back"])
+def test_a_journal_that_cannot_be_locked_or_marked_is_a_business_error(tmp_path, monkeypatch, where):
+    cfg = _events(tmp_path)
+    first = _pending(cfg, run_id="20261205-101010-aaaaaa")
+    second = _pending(cfg, run_id="20261205-111111-bbbbbb")
+    real = getattr(RunJournal, where)
+
+    def denied(self):
+        if self.header.run_id == second.header.run_id:
+            raise PermissionError("access denied")
+        return real(self)
+
+    monkeypatch.setattr(RunJournal, where, denied)
+    built = []
+    with pytest.raises(ImportExecutionError, match="access denied") as e:
+        run_rollback(cfg, sink_factories=_factories(built=built))
+    assert str(second.path) in str(e.value) and "Nothing was rolled back" in str(e.value)
+    assert built == []
+    monkeypatch.setattr(RunJournal, where, real)
+    pending, running = find_journals(journal_root())
+    assert len(pending) == 2 and running == []
+    assert not (first.path / uj.ROLLING_BACK).exists()
+
+
+def test_run_rollback_undoes_newer_journals_and_stops_at_the_corrupt_one(tmp_path):
+    cfg = _events(tmp_path)
+    oldest = _pending(cfg, run_id="20261205-101010-aaaaaa")
+    middle = _pending(cfg, run_id="20261205-111111-bbbbbb")
+    newest = _pending(cfg, run_id="20261205-121212-cccccc")
+    _corrupt(middle)
+    before = (middle.path / "entries.bin").read_bytes()
+    built = []
+    with pytest.raises(ImportExecutionError) as e:
+        run_rollback(cfg, sink_factories=_factories(built=built))
+    msg = str(e.value)
+    assert built == ["postgres"] and not newest.path.exists()
+    assert [j.header.run_id for j in find_pending(journal_root())] == [
+        oldest.header.run_id, middle.header.run_id]
+    assert "corrupt at byte 0" in msg and "run 20261205-111111-bbbbbb cannot be rolled back" in msg
+    assert "1 newer run(s) were rolled back" in msg and "1 older run(s) still pending" in msg
+    assert "move that folder" in msg and str(middle.path) in msg
+    assert (middle.path / "entries.bin").read_bytes() == before
+    assert not (middle.path / uj.ROLLING_BACK).exists()
+
+
+def test_a_corrupt_newest_journal_undoes_nothing(tmp_path):
+    cfg = _events(tmp_path)
+    _pending(cfg, run_id="20261205-101010-aaaaaa")
+    newest = _pending(cfg, run_id="20261205-111111-bbbbbb")
+    _corrupt(newest)
+    built = []
+    with pytest.raises(ImportExecutionError, match="corrupt at byte") as e:
+        run_rollback(cfg, sink_factories=_factories(built=built))
+    assert built == [] and len(find_pending(journal_root())) == 2
+    assert "newer run(s)" not in str(e.value) and "1 older run(s) still pending" in str(e.value)
+
+
+def test_moving_the_corrupt_folder_out_unblocks_imports(tmp_path, capsys):
+    import shutil
+
+    cfg = _events(tmp_path)
+    j = _pending(cfg)
+    _corrupt(j)
+    with pytest.raises(ImportExecutionError, match="move that folder"):
+        run_rollback(cfg, sink_factories=_factories())
+    shutil.move(str(j.path), str(tmp_path / "aside"))
+    run_import(cfg, sink_factories=_factories())
+    capsys.readouterr()
+    assert run_rollback(cfg, sink_factories=_factories()) == []
+    assert "Nothing to roll back" in capsys.readouterr().out
+    assert (tmp_path / "aside" / "entries.bin").exists()
+
+
+def test_run_rollback_reports_an_unreadable_journal_before_touching_any_dbms(tmp_path, monkeypatch):
+    cfg = _events(tmp_path)
+    j = _pending(cfg)
+
+    def denied(self):
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(RunJournal, "refs", denied)
+    built = []
+    with pytest.raises(ImportExecutionError, match="cannot be read: denied"):
+        run_rollback(cfg, sink_factories=_factories(built=built))
+    assert built == []
+    _assert_pending_and_unmarked(j)
+
+
+def test_an_import_whose_journal_is_corrupt_when_it_rolls_back_says_how_to_go_on(tmp_path, monkeypatch):
+    cfg = _events(tmp_path)
+
+    def failing(dbms):
+        return lambda dbms_cfg: _FailingSink(dbms, [])
+
+    def corrupt(self):
+        raise JournalCorruptError(self.path / "entries.bin", 8)
+
+    monkeypatch.setattr(RunJournal, "refs", corrupt)
+    factories = {d: failing(d) for d in ("postgres", "redis")}
+    with pytest.raises(ImportExecutionError, match="move that folder") as e:
+        run_import(cfg, sink_factories=factories)
+    assert "corrupt at byte 8" in str(e.value)
+    pending, running = find_journals(journal_root())
+    assert len(pending) == 1 and running == []
+
+
+def _no_space(self):
+    raise OSError(28, "No space left on device")
+
+
+def test_a_done_marker_that_cannot_be_written_still_finishes_the_import(tmp_path, monkeypatch, capsys, caplog):
+    cfg = _events(tmp_path)
+    monkeypatch.setattr(RunJournal, "mark_done", _no_space)
+    sinks = {}
+    lines = run_import(cfg, sink_factories=_factories(sinks=sinks))
+    assert lines and _journal_is_empty()
+    assert all(s.undone == () for group in sinks.values() for s in group)
+    out = capsys.readouterr().out
+    assert "could not be marked finished" in out + caplog.text
+    assert "bytes, removed" in out and "Finished import" in out
+
+
+def test_a_journal_that_can_be_neither_finalized_nor_removed_is_rolled_back(tmp_path, monkeypatch):
+    cfg = _events(tmp_path)
+    monkeypatch.setattr(RunJournal, "mark_done", _no_space)
+    real_delete = RunJournal.delete
+    calls = []
+
+    def locked_once(self):
+        calls.append(self.path)
+        if len(calls) == 1:
+            self.release()
+            raise OSError("locked")
+        real_delete(self)
+
+    monkeypatch.setattr(RunJournal, "delete", locked_once)
+    sinks = {}
+    with pytest.raises(ImportExecutionError, match="could not be finalized"):
+        run_import(cfg, sink_factories=_factories(sinks=sinks))
+    assert any(s.undone for group in sinks.values() for s in group)
+
+
+# --- target schema check before the first write (robustness, project 5) ---
+
+from polyglotimportcsv import reporting  # noqa: E402
+from polyglotimportcsv.business_exception import TargetSchemaError  # noqa: E402
+from polyglotimportcsv.target_schema import TableDifferences  # noqa: E402
+
+
+class _SchemaSink(_FakeSink):
+    """A fake whose ``schema_differences`` answers from ``diffs`` and records what it was asked."""
+
+    def __init__(self, dbms, diffs=None, asked=None):
+        super().__init__(dbms, [])
+        self.diffs = diffs or {}
+        self.asked = asked if asked is not None else []
+
+    def schema_differences(self, partition_name, binding):
+        self.asked.append(partition_name)
+        return self.diffs.get(partition_name)
+
+
+def _raising_factory(dbms_cfg):
+    raise AssertionError("the schema sink must not be built")
+
+
+def test_schema_mismatch_stops_before_the_journal_and_any_write(tmp_path, caplog):
+    cfg = _events(tmp_path)
+    written = []
+    diffs = {"events": TableDifferences(
+        "postgres", '"public"."events"', ["column a missing", "column b missing"])}
+    with caplog.at_level(logging.ERROR), pytest.raises(TargetSchemaError) as exc:
+        run_import(cfg, sink_factories=_factories(written),
+                   schema_factories={"postgres": lambda c: _SchemaSink("postgres", diffs)})
+    assert str(exc.value) == (
+        "Target schema check failed: 2 difference(s) in 1 table(s); nothing was written.")
+    assert written == []
+    assert find_pending(journal_root()) == []
+    assert 'postgres "public"."events": column a missing; column b missing' in caplog.text
+
+
+def test_schema_check_passes_and_the_import_goes_on(tmp_path, capsys):
+    cfg = _events(tmp_path)
+    written = []
+    run_import(cfg, sink_factories=_factories(written),
+               schema_factories={"postgres": lambda c: _SchemaSink("postgres")})
+    assert ("postgres", "events", 10) in written
+    out = capsys.readouterr().out
+    assert out.index("→ Validate data") < out.index("→ Check target schema") < out.index("→ Write")
+
+
+def test_schema_check_covers_every_each_partition(tmp_path):
+    region = ["1" if i % 2 else "2" for i in range(10)]
+    _write_csv(tmp_path / "ev.csv", ["id", "region"], list(zip(range(10), region)))
+    cfg = _config_file(tmp_path, {
+        "sources": {"ev": "ev.csv"},
+        "postgres": {"entities": {"events": {
+            "source": "ev", "columns": {"id": {"is_key": True}, "region": {}},
+            "filters": [{"column": "region", "operator": "each"}],
+        }}},
+    })
+    asked = []
+    diffs = {"events_2": TableDifferences("postgres", '"public"."events_2"', ["column x missing"])}
+    with pytest.raises(TargetSchemaError):
+        run_import(cfg, sink_factories=_factories(),
+                   schema_factories={"postgres": lambda c: _SchemaSink("postgres", diffs, asked)})
+    assert sorted(asked) == ["events_1", "events_2"]
+
+
+def test_schema_check_is_skipped_in_dry_run_and_when_sinks_are_injected(tmp_path, monkeypatch, capsys):
+    cfg = _events(tmp_path)
+    run_import(cfg, dry_run=True, schema_factories={"postgres": _raising_factory})
+    monkeypatch.setattr(runner, "check_target_schema", _must_not_run)
+    run_import(cfg, sink_factories=_factories())
+    assert "Check target schema" not in capsys.readouterr().out
+
+
+def test_schema_check_step_is_absent_without_postgres_or_cassandra(tmp_path, capsys):
+    _write_csv(tmp_path / "ev.csv", ["id"], [(1,), (2,)])
+    cfg = _config_file(tmp_path, {
+        "sources": {"ev": "ev.csv"},
+        "redis": {"entities": {"sessions": {"source": "ev", "columns": {"id": {"is_key": True}}}}},
+    })
+    run_import(cfg, sink_factories=_factories(), schema_factories={"redis": _raising_factory})
+    assert "Check target schema" not in capsys.readouterr().out
+
+
+def test_secret_does_not_leak_when_the_import_rolls_back(tmp_path, monkeypatch, capsys):
+    secret = "s3cr3t-pic"
+    monkeypatch.setenv("PIC_T_SECRET", secret)
+    cfg = _events(tmp_path)
+    (tmp_path / "dbms_config.json").write_text(json.dumps({"version": 1,
+        "postgres": {"connection": {"host": "127.0.0.1", "password": "${PIC_T_SECRET}"}},
+        "redis": {"connection": {"host": "127.0.0.1"}}}), encoding="utf-8")
+    log = tmp_path / "debug.log"
+    monkeypatch.delenv("POLYGLOT_NO_LOG", raising=False)
+    monkeypatch.setenv("POLYGLOT_DEBUG_LOG", str(log))
+    reporting.setup_reporting(logging.DEBUG)
+    seen = {}
+
+    def postgres(dbms_cfg):
+        seen["password"] = dbms_cfg["connection"]["password"]
+        return _FakeSink("postgres", [])
+
+    journal_bytes = []
+
+    class _PeekingFailingSink(_FailingSink):
+        """Reads the journal while it is live, then fails the write."""
+
+        def write_batch(self, partition_name, binding, batch):
+            for path in journal_root().rglob("*"):
+                try:
+                    journal_bytes.append(path.read_bytes())
+                except OSError:  # a directory, or the lock file Windows keeps locked
+                    pass
+            return super().write_batch(partition_name, binding, batch)
+
+    factories = {**_factories(), "postgres": postgres,
+                 "redis": lambda c: _PeekingFailingSink("redis", [])}
+    with pytest.raises(ImportExecutionError, match="Rolled back"):
+        run_import(cfg, sink_factories=factories)
+    reporting.reset()
+    assert seen["password"] == secret  # the variable did reach the connection
+    captured = capsys.readouterr()
+    assert secret not in captured.out and secret not in captured.err
+    assert log.is_file() and secret not in log.read_text(encoding="utf-8")
+    journal_bytes.extend(p.read_bytes() for p in journal_root().rglob("*") if p.is_file())
+    assert journal_bytes, "the live journal should have been read"
+    assert all(secret.encode() not in b for b in journal_bytes)
+
+
+def test_a_driver_error_during_the_schema_check_is_a_business_error(tmp_path):
+    import psycopg2
+
+    def refused(dbms_cfg):
+        raise psycopg2.OperationalError('FATAL:  password authentication failed for user "app"')
+
+    cfg = _events(tmp_path)
+    written = []
+    with pytest.raises(ImportExecutionError, match=(
+            r"^Target schema check on postgres failed \(OperationalError: FATAL:  password "
+            r'authentication failed for user "app"\); nothing was written\.$')):
+        run_import(cfg, sink_factories=_factories(written), schema_factories={"postgres": refused})
+    assert written == [] and find_pending(journal_root()) == []

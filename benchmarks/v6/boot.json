@@ -1,0 +1,63 @@
+{
+  "meta": {
+    "measured_at": "2026-12-24T22:06:08",
+    "commit": "2d8869c",
+    "python": "3.14.5",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "cpu_count": 8,
+    "total_ram_mb": 8072
+  },
+  "result": {
+    "samples": [
+      {
+        "t": 0.0,
+        "tcp_up": true,
+        "state": "starting",
+        "check_seconds": 5.03,
+        "error": "('Unable to connect to any servers', {'127.0.0.1:9042': OperationTimedOut('errors=Timed out creating connection (5 seconds), last_host=None')})"
+      },
+      {
+        "t": 6.04,
+        "tcp_up": true,
+        "state": "starting",
+        "check_seconds": 5.054,
+        "error": "('Unable to connect to any servers', {'127.0.0.1:9042': OperationTimedOut('errors=Timed out creating connection (5 seconds), last_host=None')})"
+      },
+      {
+        "t": 12.1,
+        "tcp_up": true,
+        "state": "starting",
+        "check_seconds": 5.102,
+        "error": "('Unable to connect to any servers', {'127.0.0.1:9042': OperationTimedOut('errors=Timed out creating connection (5 seconds), last_host=None')})"
+      },
+      {
+        "t": 18.21,
+        "tcp_up": true,
+        "state": "starting",
+        "check_seconds": 5.021,
+        "error": "('Unable to connect to any servers', {'127.0.0.1:9042': OperationTimedOut('errors=Timed out creating connection (5 seconds), last_host=None')})"
+      },
+      {
+        "t": 24.23,
+        "tcp_up": true,
+        "state": "starting",
+        "check_seconds": 5.016,
+        "error": "('Unable to connect to any servers', {'127.0.0.1:9042': OperationTimedOut('errors=Timed out creating connection (5 seconds), last_host=None')})"
+      },
+      {
+        "t": 30.25,
+        "tcp_up": true,
+        "state": "up",
+        "check_seconds": 0.487,
+        "error": ""
+      }
+    ],
+    "first_tcp_up": 0.0,
+    "first_login_up": 30.25,
+    "tcp_up_login_not": {
+      "count": 5,
+      "first": 0.0,
+      "last": 24.23
+    }
+  }
+}

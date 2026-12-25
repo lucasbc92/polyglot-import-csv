@@ -1,0 +1,33 @@
+{
+  "meta": {
+    "measured_at": "2026-12-24T22:08:39",
+    "commit": "7ff4f55",
+    "python": "3.14.5",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "cpu_count": 8,
+    "total_ram_mb": 8072,
+    "commit_note": "filled in by hand: git refused the scratch worktree (dubious ownership) in this first run"
+  },
+  "result": {
+    "journal_bytes": 268444544,
+    "records": 10091,
+    "refs_seconds": {
+      "median": 4.155283499974757,
+      "min": 3.4984309999272227,
+      "max": 5.308260600082576,
+      "n": 10
+    },
+    "refs_samples": [
+      3.9274425000185147,
+      5.014501399942674,
+      3.4984309999272227,
+      5.308260600082576,
+      3.6175431000301614,
+      5.200118000037037,
+      3.8936009000753984,
+      4.615111399907619,
+      4.2592671000165865,
+      4.051299899932928
+    ]
+  }
+}

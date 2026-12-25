@@ -24,10 +24,17 @@ from polyglotimportcsv.schema_generator import (
     build_postgres_create_tables,
     build_postgres_drop_foreign_keys,
     build_postgres_foreign_keys,
+    postgres_column_type,
     postgres_drop_foreign_key,
     postgres_foreign_keys,
 )
 from polyglotimportcsv.stream_binding import EntityBinding
+from polyglotimportcsv.target_schema import (
+    ColumnShape,
+    TableDifferences,
+    TableShape,
+    postgres_differences,
+)
 from polyglotimportcsv.undo_journal import BeforeImage, Structure
 
 
@@ -59,6 +66,8 @@ class PostgresSink:
         register_uuid(conn_or_curs=self._cx)
         # table -> {column: format_type}; filled once per table (see _column_types).
         self._types_cache: Dict[str, Dict[str, str]] = {}
+        # db_type -> PostgreSQL's name for it (see _canonical_type).
+        self._canonical: Dict[str, str] = {}
 
     def create_schema(self) -> None:
         """Drop the foreign keys this load will re-add at ``close()``.
@@ -89,6 +98,46 @@ class PostgresSink:
                 f"({', '.join(pks)}) or drop the table, then import again."
             )
         self._created[partition_name] = binding.cfg
+
+    def schema_differences(
+        self, partition_name: str, binding: EntityBinding
+    ) -> Optional[TableDifferences]:
+        """How the existing table differs from what the import writes; reads the catalog only."""
+        table = f'"{self.schema}"."{partition_name}"'
+        self._cur.execute(
+            "SELECT a.attname, format_type(a.atttypid, a.atttypmod), a.attnotnull, "
+            "(a.atthasdef OR a.attidentity <> '' OR a.attgenerated <> '') FROM pg_attribute a "
+            "WHERE a.attrelid = to_regclass(%s) AND a.attnum > 0 AND NOT a.attisdropped",
+            (table,),
+        )
+        columns = {name: ColumnShape(typ, bool(not_null), bool(has_default))
+                   for name, typ, not_null, has_default in self._cur.fetchall()}
+        if not columns:
+            return None
+        self._cur.execute(
+            "SELECT a.attname FROM pg_index i JOIN pg_attribute a ON a.attrelid = i.indrelid "
+            "AND a.attnum = ANY(i.indkey) WHERE i.indrelid = to_regclass(%s) AND i.indisprimary",
+            (table,),
+        )
+        shape = TableShape(columns, primary_key=[row[0] for row in self._cur.fetchall()])
+        written = {
+            target_field_name(fk, spec).replace('"', ""): self._canonical_type(
+                postgres_column_type(spec))
+            for fk, _, spec in flat_leaf_columns(binding.cfg)
+        }
+        key = [k.replace('"', "") for k in _key_columns(binding.cfg)]
+        details = postgres_differences(written, key, shape)
+        return TableDifferences("postgres", table, details) if details else None
+
+    def _canonical_type(self, db_type: str) -> str:
+        """``db_type`` as PostgreSQL names it (``TIME`` -> ``time without time zone``,
+        ``INT[]`` -> ``integer[]``), or as written when PostgreSQL has no such type name
+        (``SERIAL``). One lookup per distinct type."""
+        if db_type not in self._canonical:
+            self._cur.execute("SELECT format_type(to_regtype(%s), NULL)", (db_type,))
+            row = self._cur.fetchone()
+            self._canonical[db_type] = row[0] if row and row[0] else db_type
+        return self._canonical[db_type]
 
     def _has_primary_key(self, table: str) -> bool:
         self._cur.execute(

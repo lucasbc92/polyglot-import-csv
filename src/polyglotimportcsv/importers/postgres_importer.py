@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List
+import math
+from typing import Any, Dict, List, Optional
 
 import psycopg2
 from psycopg2 import sql
@@ -30,11 +31,16 @@ def build_insert_sql(schema: str, table: str, cols: List[str], pks: List[str]) -
     return base + conflict + sql.SQL(" DO UPDATE SET ") + updates
 
 
-def _connect(conn: Dict[str, Any]):
+def _connect(conn: Dict[str, Any], timeout: Optional[float] = None):
+    """``timeout`` (seconds) bounds the connection; libpq takes whole seconds, at least 2."""
+    options: Dict[str, Any] = {}
+    if timeout is not None:
+        options["connect_timeout"] = max(2, math.ceil(timeout))
     return psycopg2.connect(
         host=conn.get("host", "127.0.0.1"),
         port=int(conn.get("port", 5432)),
         dbname=conn.get("database", "postgres"),
         user=conn.get("user", "postgres"),
         password=conn.get("password", ""),
+        **options,
     )
