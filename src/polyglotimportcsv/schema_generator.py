@@ -96,8 +96,10 @@ def build_postgres_foreign_keys(
     entities: Dict[str, Dict[str, Any]],
     relationships: Dict[str, Dict[str, Any]],
 ) -> List[str]:
-    """ALTER TABLE ... ADD CONSTRAINT for each relationship."""
-    return [
-        f'ALTER TABLE "{schema}"."{from_t}" DROP CONSTRAINT IF EXISTS "{con_name}";' + add_ddl
-        for con_name, from_t, add_ddl in postgres_foreign_keys(schema, relationships)
-    ]
+    """ALTER TABLE ... DROP and ADD CONSTRAINT for each relationship, one statement
+    per list item (an identifier may hold a ``;``, so a caller must not split them)."""
+    stmts: List[str] = []
+    for con_name, from_t, add_ddl in postgres_foreign_keys(schema, relationships):
+        stmts.append(f'ALTER TABLE "{schema}"."{from_t}" DROP CONSTRAINT IF EXISTS "{con_name}";')
+        stmts.append(add_ddl)
+    return stmts

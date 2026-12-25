@@ -162,7 +162,7 @@ An import runs in this order:
 
 The validation read reports these problems:
 
-- a value that does not convert to the type inferred for its column, such as a malformed date in a column of dates;
+- a value that does not convert to the type of its column, such as a malformed date in a column of dates. The type is the one inferred from the values, unless the column declares a `db_type`, which then decides: a column declared `TEXT` is never converted (`00123` keeps its zeros), and one declared as a number or a timestamp is converted to it. Two cases keep the inferred type: an integer column declared with a fractional type, and `BOOLEAN`, whose spellings the DBMS reads itself. Only the columns an entity maps, filters on or uses as a key are converted;
 - a value that the declared `db_type` (PostgreSQL) or the CQL type (Cassandra) would refuse, such as text in a `BIGINT`, an integer out of range, an invalid `TIMESTAMP` or `DATE`, or a non-boolean in a `BOOLEAN`;
 - an integer beyond 64 bits in a column written to MongoDB or Neo4j, which refuse it;
 - an empty key: an empty `is_key` column (PostgreSQL, MongoDB, Redis, Neo4j) or an empty Cassandra partition or clustering column;
@@ -189,7 +189,7 @@ Any text value of `dbms_config.json` can come from an environment variable with 
 "mongodb":  { "connection": { "uri": "mongodb://app:${MONGO_PASSWORD}@db.example:27017", "database": "shop" } }
 ```
 
-The reference can sit anywhere in a value, inside a URI too; `$${` writes a literal `${`. A variable that is not set stops the run before any connection, naming the variable and where it is used (`Environment variable PG_PASSWORD is not set (used in postgres.connection.password).`); a malformed reference such as `${PG PASSWORD}` stops it too. An empty value is a value. Only values are replaced, not keys, and numbers stay numbers (`"port": "${PG_PORT}"` is a schema error). Resolved passwords are never printed, logged or written to the rollback journal; `--rollback` resolves the variables again from its own environment. The `start` hints (see "Checking the DBMS") are not expanded: they are printed as written, so a `${NAME}` there stays a reference the shell resolves.
+The reference can sit anywhere in a value, inside a URI too; `$${` writes a literal `${`. The value goes in as it is, without encoding: inside a URI, a password with `@`, `:`, `/` or `%` must be URL-encoded in the variable (`p@ss` as `p%40ss`), or the URI points elsewhere. A variable that is not set stops the run before any connection, naming the variable and where it is used (`Environment variable PG_PASSWORD is not set (used in postgres.connection.password).`); a malformed reference such as `${PG PASSWORD}` stops it too. An empty value is a value. Only values are replaced, not keys, and numbers stay numbers (`"port": "${PG_PORT}"` is a schema error). Resolved passwords are never printed, logged or written to the rollback journal; `--rollback` resolves the variables again from its own environment. The `start` hints (see "Checking the DBMS") are not expanded: they are printed as written, so a `${NAME}` there stays a reference the shell resolves.
 
 A Cassandra connection can carry `user` and `password` (both or neither) for a cluster that requires authentication.
 
@@ -416,7 +416,11 @@ suffixed `-dirty` when `src/` has uncommitted changes).
 The `phase` column holds `infer` and `validate`, once per import, and `write`, `journal`
 and `rollback`, once per DBMS (the last two only when the journal is on, and `rollback`
 only after a failure). `journal_bytes` is the size of the undo journal of the import
-(median over the repetitions; at rollback time on a failed run; `0` without the journal).
+(median over the repetitions; at rollback time on a failed run; `0` without the journal). A `write` is the whole write read of its DBMS, not only the time spent in
+the DBMS: it runs from opening the connection to closing it, and so includes creating
+the schema, reading and converting the CSV again, the undo journal and, for Neo4j, the
+second pass over the relationships. Its `rows` are the node rows plus the relationship
+rows sent. The `rows` of `infer` and `validate` are those of every source read.
 
 ### Use of AI tools
 
@@ -588,7 +592,7 @@ Uma importação segue esta ordem:
 
 A leitura de validação reporta estes problemas:
 
-- valor que não converte para o tipo inferido da coluna, como uma data malformada em uma coluna de datas;
+- valor que não converte para o tipo da coluna, como uma data malformada em uma coluna de datas. O tipo é o inferido dos valores, a menos que a coluna declare um `db_type`, que então decide: uma coluna declarada `TEXT` nunca é convertida (`00123` mantém os zeros), e uma declarada como número ou *timestamp* é convertida para ele. Dois casos mantêm o tipo inferido: coluna de inteiros declarada com tipo fracionário, e `BOOLEAN`, cujas grafias o próprio SGBD interpreta. Só são convertidas as colunas que a entidade mapeia, filtra ou usa como chave;
 - valor que o `db_type` declarado (PostgreSQL) ou o tipo CQL (Cassandra) recusaria, como texto em `BIGINT`, inteiro fora da faixa, `TIMESTAMP` ou `DATE` inválido ou valor não booleano em `BOOLEAN`;
 - inteiro além de 64 bits em coluna gravada no MongoDB ou no Neo4j, que os recusam;
 - chave vazia: coluna `is_key` vazia (PostgreSQL, MongoDB, Redis, Neo4j) ou coluna de partição ou agrupamento do Cassandra vazia;
@@ -615,7 +619,7 @@ Qualquer valor de texto do `dbms_config.json` pode vir de uma variável de ambie
 "mongodb":  { "connection": { "uri": "mongodb://app:${MONGO_PASSWORD}@db.example:27017", "database": "loja" } }
 ```
 
-A referência pode ficar em qualquer ponto de um valor, inclusive dentro de uma URI; `$${` escreve um `${` literal. Uma variável não definida interrompe a execução antes de qualquer conexão, com o nome da variável e onde ela é usada (`Environment variable PG_PASSWORD is not set (used in postgres.connection.password).`); uma referência malformada, como `${PG PASSWORD}`, também. Um valor vazio é um valor. Só os valores são substituídos, não as chaves, e números continuam números (`"port": "${PG_PORT}"` é um erro de schema). As senhas resolvidas nunca são exibidas, registradas no log nem gravadas no diário de reversão; o `--rollback` resolve as variáveis de novo, a partir do seu próprio ambiente. As dicas `start` (veja "Verificação dos SGBDs") não são expandidas: são exibidas como estão escritas, então um `${NOME}` nelas continua uma referência que o shell resolve.
+A referência pode ficar em qualquer ponto de um valor, inclusive dentro de uma URI; `$${` escreve um `${` literal. O valor entra como está, sem codificação: dentro de uma URI, uma senha com `@`, `:`, `/` ou `%` precisa vir codificada (URL-encoded) na variável (`p@ss` como `p%40ss`), senão a URI aponta para outro lugar. Uma variável não definida interrompe a execução antes de qualquer conexão, com o nome da variável e onde ela é usada (`Environment variable PG_PASSWORD is not set (used in postgres.connection.password).`); uma referência malformada, como `${PG PASSWORD}`, também. Um valor vazio é um valor. Só os valores são substituídos, não as chaves, e números continuam números (`"port": "${PG_PORT}"` é um erro de schema). As senhas resolvidas nunca são exibidas, registradas no log nem gravadas no diário de reversão; o `--rollback` resolve as variáveis de novo, a partir do seu próprio ambiente. As dicas `start` (veja "Verificação dos SGBDs") não são expandidas: são exibidas como estão escritas, então um `${NOME}` nelas continua uma referência que o shell resolve.
 
 Uma conexão do Cassandra pode trazer `user` e `password` (os dois ou nenhum) para um cluster que exige autenticação.
 
@@ -846,7 +850,11 @@ gráficos do relatório. Os metadados do JSON também registram o commit medido
 A coluna `phase` traz `infer` e `validate`, uma vez por importação, e `write`, `journal`
 e `rollback`, uma vez por SGBD (as duas últimas só com o diário ligado, e `rollback`
 só depois de uma falha). `journal_bytes` é o tamanho do diário da importação (mediana
-das repetições; no momento da reversão numa execução que falhou; `0` sem o diário).
+das repetições; no momento da reversão numa execução que falhou; `0` sem o diário). Um `write` é a leitura de gravação inteira do seu SGBD, não só o tempo gasto
+no SGBD: vai da abertura da conexão ao seu fechamento e, portanto, inclui a criação do
+esquema, a nova leitura e conversão do CSV, o diário de reversão e, no Neo4j, a segunda
+passagem pelos relacionamentos. As suas `rows` são as linhas de nós mais as linhas de
+relacionamentos enviadas. As `rows` de `infer` e `validate` são as de todas as fontes lidas.
 
 ### Uso de ferramentas de IA
 

@@ -2,9 +2,24 @@
 
 The runner owns one ``MetricsCollector`` per run and records the three reads of
 an import into it: ``infer`` and ``validate`` once each, ``write`` once per DBMS.
-``write`` is the DBMS's whole time, the undo journal's included; ``journal`` is the
-part of it spent on before-images (rows and seconds), recorded only when the run
-journals; ``rollback`` is the time to undo a DBMS.
+
+What each phase covers:
+
+- ``infer``: ``plan_import``, the whole-file profile and the binding. Its rows are
+  those of every source read. The header and size probes that come before are not in it.
+- ``validate``: the validation read of every selected DBMS at once, with the same
+  rows as ``infer`` (every row read, also of an origin no entity uses).
+- ``write``: the whole write read of one DBMS, from opening its sink to closing it. It
+  includes creating the schema, reading and casting the CSV again, the relationship
+  pass and the undo journal, so it is a wall-clock time of the import into that DBMS,
+  not the time spent in the DBMS. Its rows are the node rows plus the relationship
+  rows sent.
+- ``journal``: the part of ``write`` spent on before-images (rows and seconds),
+  recorded only when the run journals.
+- ``rollback``: the time to undo a DBMS.
+
+These definitions are those of the published campaigns: changing one makes its
+numbers incomparable with theirs.
 """
 
 from __future__ import annotations
@@ -23,6 +38,10 @@ PHASES = ("infer", "validate", "write", "journal", "rollback")
 #: The DBMS check before a real import (TCP + login), one record per DBMS. Benchmark
 #: totals leave it out: it is measured on its own (benchmarks/v6).
 CHECK_PHASE = "check"
+#: The target schema check before the write, one record for every checked DBMS.
+SCHEMA_PHASE = "schema"
+#: What runs before the write; benchmark totals leave it out (see ``CHECK_PHASE``).
+PRE_WRITE_PHASES = frozenset({CHECK_PHASE, SCHEMA_PHASE})
 
 
 @dataclass

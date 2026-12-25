@@ -31,7 +31,7 @@ from polyglotimportcsv.db_type_checks import (
     postgres_stored_value,
     postgres_value_problem,
 )
-from polyglotimportcsv.dbms_sink import DbmsSink
+from polyglotimportcsv.dbms_sink import RowInspector
 from polyglotimportcsv.entity_utils import (
     is_empty_reference,
     iter_leaf_columns,
@@ -204,7 +204,17 @@ def _check_values(
     cast: pd.DataFrame,
     col: str,
     problem: Callable[[Any], Optional[str]],
+    kinds: Optional[Dict[str, str]] = None,
 ) -> None:
+    """Add a ``db_type`` problem for every cell of ``col`` that ``problem`` refuses.
+
+    With ``kinds``, a cell that did not convert to the column's kind is left out: it is
+    already a ``not_convertible`` problem, and one cell is reported once.
+    """
+    kind = (kinds or {}).get(col, "string")
+    if kind in _CONVERTED_KINDS:
+        converted = ~_unconverted(raw[col], cast[col], kind)
+        raw, cast = raw[converted], cast[converted]
     # Columns repeat their values (statuses, prices, dates), so each distinct cell is
     # checked once per block; the type is in the key so that True and 1 stay apart.
     verdicts: Dict[Tuple[type, Any], Optional[str]] = {}
@@ -281,13 +291,15 @@ def check_rows(
             if db_type:
                 _check_values(report, where, f"column '{col}' does not fit {db_type}",
                               file_label, raw, cast, col,
-                              lambda v, t=db_type: postgres_value_problem(t, v))
+                              lambda v, t=db_type: postgres_value_problem(t, v),
+                              binding.kinds)
     elif dbms == "cassandra":
         plan = _cassandra_column_plan(binding.cfg, binding.kinds, columns)
         for col, cql in cassandra_leaf_types(plan[1], plan[3]).items():
             _check_values(report, where, f"column '{col}' does not fit CQL {cql}",
                           file_label, raw, cast, col,
-                          lambda v, t=cql: cassandra_value_problem(t, v))
+                          lambda v, t=cql: cassandra_value_problem(t, v),
+                          binding.kinds)
     elif dbms in _INT64_DBMS:
         _check_int64(report, where, file_label, binding.kinds, raw, cast,
                      [col for _, col in leaves])
@@ -313,8 +325,9 @@ def _stored_references(values: pd.Series, pg_type: str) -> Iterator[Tuple[Any, A
             yield idx, postgres_stored_value(pg_type, value)
 
 
-class CheckingSink:
-    """A ``DbmsSink`` that connects to nothing: it checks the rows its DBMS would get.
+class CheckingSink(RowInspector):
+    """A ``DbmsSink`` that connects to nothing and the ``RowInspector`` of its DBMS: it
+    checks the rows its DBMS would get.
 
     Rows arrive through ``inspect_rows`` and go to ``check_rows``; the rows an ``each``
     split puts in no partition arrive through ``inspect_unpartitioned_rows``. For
@@ -381,6 +394,9 @@ class CheckingSink:
         where = f"{self.dbms} · {self._entity_of[id(binding)]}"
         _check_convertible(self.report, where, self._file_label(source), binding.kinds,
                            raw, cast, _each_columns(binding))
+
+    def abort(self) -> None:
+        """Nothing to release."""
 
     def close(self) -> None:
         for rname, rspec in self._fk_rels.items():
@@ -499,11 +515,11 @@ def validate_data(
     and the row counts, the same the write produces. ``on_batch`` is passed through.
     """
     report = ValidationReport()
-    sinks: Dict[str, DbmsSink] = {
+    sinks: Dict[str, CheckingSink] = {
         dbms: (Neo4jCheckingSink if dbms == "neo4j" else CheckingSink)(dbms, plan, report)
         for dbms in plan.dbms_names
     }
-    counts = run_single_pass(plan, sinks, on_batch=on_batch)
+    counts = run_single_pass(plan, sinks, on_batch=on_batch, inspectors=sinks)
     return report, counts
 
 

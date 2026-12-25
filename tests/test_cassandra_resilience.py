@@ -27,6 +27,8 @@ def _concurrent_failing(fail_for, *, exc=None):
     def fake(session, prepared, params, concurrency=64, raise_on_first_error=True, **kw):
         params = list(params)
         seen.append(params)
+        if raise_on_first_error and any(p in fail_for for p in params):
+            raise exc or _Timeout("client request timeout")  # as the real driver does
         return [
             (False, exc or _Timeout("client request timeout"))
             if p in fail_for else (True, None)
@@ -190,3 +192,23 @@ def test_session_without_credentials_sends_no_auth_provider(monkeypatch):
     built = _fake_cluster(monkeypatch)
     ci._default_cassandra_session({})
     assert "auth_provider" not in built
+
+
+def test_the_session_carries_the_configured_request_timeout(monkeypatch):
+    """Validated and then ignored, the setting would leave bulk writes on the driver's
+    10 s default."""
+    cluster_mod = pytest.importorskip("cassandra.cluster")
+
+    class _Session:
+        default_timeout = 10.0
+
+    class _Cluster:
+        def __init__(self, hosts, **kwargs):
+            self.args = hosts
+
+        def connect(self):
+            return _Session()
+
+    monkeypatch.setattr(cluster_mod, "Cluster", _Cluster)
+    _, session = ci._default_cassandra_session({"hosts": ["h"], "request_timeout": 45})
+    assert session.default_timeout == 45.0

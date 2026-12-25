@@ -14,7 +14,12 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Set
 
 from polyglotimportcsv.business_exception import MappingError
 from polyglotimportcsv.source_profile import SourceProfile, profile_sources
-from polyglotimportcsv.stream_binding import EntityBinding, bind_entity, entity_source_names
+from polyglotimportcsv.stream_binding import (
+    EntityBinding,
+    bind_entity,
+    entity_source_names,
+    set_cast_columns,
+)
 from polyglotimportcsv.stream_source import DEFAULT_CHUNK_MB, chunk_rows, source_path
 
 #: Rows per write batch: the default and the bounds a user may choose within.
@@ -38,15 +43,15 @@ class ImportPlan:
 
     def entity_batch(self, dbms: str, ename: str) -> int:
         """Rows per write batch of an entity: ``batch_size``, but never more than the
-        rows of one read block of any of its sources."""
+        rows of one read block of any of its sources that has rows. A source without
+        rows sizes its block at one row and sends nothing, so it does not count."""
         ecfg = self.config[dbms]["entities"][ename]
-        return min(
-            self.batch_size,
-            min(
-                self.rows_per_chunk[self.profiles[n].declared]
-                for n in entity_source_names(ename, ecfg)
-            ),
-        )
+        blocks = [
+            self.rows_per_chunk[self.profiles[n].declared]
+            for n in entity_source_names(ename, ecfg)
+            if self.profiles[n].rows
+        ]
+        return min([self.batch_size, *blocks])
 
 
 def declared_sources(declared: Dict[str, Any], names: Iterable[str]) -> Dict[str, Any]:
@@ -143,6 +148,8 @@ def plan_import(
         }
         for dbms in dbms_names
     }
+    for dbms in dbms_names:
+        set_cast_columns(config[dbms], bindings[dbms], edges_from_rows=dbms == "neo4j")
     return ImportPlan(
         config=config, base_dir=base_dir, overrides=overrides, dbms_names=list(dbms_names),
         batch_size=batch_size, sources_cfg=sources_cfg, rows_per_chunk=rows_per_chunk,

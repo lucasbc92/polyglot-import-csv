@@ -112,6 +112,9 @@ class _FakeSink:
     def close(self):
         pass
 
+    def abort(self):
+        pass
+
     # The rollback contract (see dbms_sink): nothing to create, an empty before-image.
     undone = ()
 
@@ -495,17 +498,37 @@ _CAST_LOGGER = logging.getLogger("polyglotimportcsv.casting")
 _WHEN_WARNING = "column 'when': 1 value(s) could not be cast to datetime and became None"
 
 
+#: Keeps every row, the impossible dates too: a filter column is cast, but only a mapped
+#: column that does not convert is a validation error.
+_WHEN_FILTER = [{"column": "when", "operator": "!=", "value": "2000-01-01"}]
+
+
 def _unmapped_cast_fallback(tmp_path):
-    """ev.csv with an unmapped ``when`` column holding one impossible date the datetime
-    cast turns into None: a cast warning in each read that casts it, not a validation
-    error."""
+    """ev.csv with a ``when`` column that is filtered on but not mapped, holding one
+    impossible date the datetime cast turns into None: a cast warning in each read that
+    casts it, not a validation error."""
     when = [f"2023-01-{1 + i % 28:02d}" for i in range(10)]
     when[4] = "2023-02-30"
     _write_csv(tmp_path / "ev.csv", ["id", "when"], list(zip(range(10), when)))
     return _config_file(tmp_path, {
         "sources": {"ev": "ev.csv"},
+        "postgres": {"entities": {"events": {
+            "source": "ev", "columns": {"id": {"is_key": True}}, "filters": _WHEN_FILTER}}},
+    })
+
+
+def test_an_unmapped_column_is_not_cast(tmp_path, caplog):
+    """Nothing reads it, so it costs no cast and its impossible date no warning."""
+    when = [f"2023-01-{1 + i % 28:02d}" for i in range(10)]
+    when[4] = "2023-02-30"
+    _write_csv(tmp_path / "ev.csv", ["id", "when"], list(zip(range(10), when)))
+    cfg = _config_file(tmp_path, {
+        "sources": {"ev": "ev.csv"},
         "postgres": {"entities": {"events": {"source": "ev", "columns": {"id": {"is_key": True}}}}},
     })
+    with caplog.at_level(logging.WARNING, logger=_CAST_LOGGER.name):
+        run_import(cfg, sink_factories=_factories())
+    assert _cast_messages(caplog) == []
 
 
 def _cast_messages(caplog):
@@ -532,8 +555,10 @@ def test_a_cast_warning_is_logged_once_per_source_and_column(tmp_path, monkeypat
     _write_csv(tmp_path / "ev.csv", ["id", "when"], list(zip(range(40), when)))
     cfg = _config_file(tmp_path, {
         "sources": {"ev": "ev.csv"},
-        "postgres": {"entities": {"events": {"source": "ev", "columns": {"id": {"is_key": True}}}}},
-        "redis": {"entities": {"sessions": {"source": "ev", "columns": {"id": {"is_key": True}}}}},
+        "postgres": {"entities": {"events": {
+            "source": "ev", "columns": {"id": {"is_key": True}}, "filters": _WHEN_FILTER}}},
+        "redis": {"entities": {"sessions": {
+            "source": "ev", "columns": {"id": {"is_key": True}}, "filters": _WHEN_FILTER}}},
     })
     chunk_mb = 0.0003
     assert chunk_rows("ev", tmp_path / "ev.csv", chunk_mb) <= 5  # blocks of a few rows
@@ -1337,6 +1362,101 @@ def test_a_journal_that_can_be_neither_finalized_nor_removed_is_rolled_back(tmp_
     assert any(s.undone for group in sinks.values() for s in group)
 
 
+def _refuse_header_unlink(monkeypatch, times=None):
+    """``Path.unlink`` refuses ``header.json`` (``times`` times, or always); returns the refusals."""
+    unlink = Path.unlink
+    refused = []
+
+    def refuse(self, *a, **k):
+        if self.name == "header.json" and (times is None or len(refused) < times):
+            refused.append(self)
+            raise PermissionError("locked")
+        return unlink(self, *a, **k)
+
+    monkeypatch.setattr(Path, "unlink", refuse)
+    return refused
+
+
+def _probe_lock(folder):
+    """Whether another handle can take the lock of ``folder`` now (released at once)."""
+    probe = RunJournal.open(folder)
+    free = probe.try_lock()
+    probe.release()
+    return free
+
+
+def test_the_automatic_rollback_runs_with_the_journal_locked(tmp_path, monkeypatch):
+    # Neither finalized nor removed: the journal is rolled back by its own import, and
+    # no other process may take it for an interrupted one meanwhile.
+    cfg = _events(tmp_path)
+    monkeypatch.setattr(RunJournal, "mark_done", _no_space)
+    refused = _refuse_header_unlink(monkeypatch, times=1)
+    real, seen = runner.rollback_run, []
+
+    def spy(journal, *a, **k):
+        seen.append(_probe_lock(journal.path))
+        return real(journal, *a, **k)
+
+    monkeypatch.setattr(runner, "rollback_run", spy)
+    with pytest.raises(ImportExecutionError, match="could not be finalized"):
+        run_import(cfg, sink_factories=_factories())
+    assert refused and seen == [False]
+
+
+def test_a_journal_that_cannot_be_removed_after_success_is_released(tmp_path, monkeypatch):
+    cfg = _events(tmp_path)
+    _refuse_header_unlink(monkeypatch)
+    real, seen = runner._print_summary, []
+
+    def probe(*a, **k):
+        (folder,) = [p for p in journal_root().iterdir() if p.is_dir()]
+        seen.append(_probe_lock(folder))
+        return real(*a, **k)
+
+    monkeypatch.setattr(runner, "_print_summary", probe)
+    assert run_import(cfg, sink_factories=_factories())
+    assert seen == [True]
+
+
+_ROLLBACK_CHILD = """
+import sys
+from polyglotimportcsv.undo_journal import RunJournal
+journal = RunJournal.open(sys.argv[1])
+assert journal.try_lock()
+journal.mark_rolling_back()
+print("ready", flush=True)
+sys.stdin.readline()
+"""
+
+
+def test_rollback_refuses_while_another_process_rolls_back(tmp_path):
+    import os
+    import subprocess
+    import sys
+    import time
+
+    cfg = _events(tmp_path)
+    j = _pending(cfg)
+    src = str(Path(runner.__file__).resolve().parents[1])
+    env = {**os.environ, "PYTHONPATH": src + os.pathsep + os.environ.get("PYTHONPATH", "")}
+    child = subprocess.Popen([sys.executable, "-c", _ROLLBACK_CHILD, str(j.path)],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env, text=True)
+    built = []
+    try:
+        assert child.stdout.readline().strip() == "ready"
+        with pytest.raises(ImportExecutionError, match="Wait for it to finish"):
+            run_rollback(cfg, sink_factories=_factories(built=built))
+        assert built == [] and len(find_journals(journal_root())[1]) == 1
+    finally:
+        child.stdin.close()
+        child.wait(timeout=30)
+    deadline = time.monotonic() + 10  # Windows lets go of the lock a little late
+    while not _probe_lock(j.path) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    assert [r.ok for r in run_rollback(cfg, sink_factories=_factories(built=built))] == [True]
+    assert built == ["postgres"] and _journal_is_empty()
+
+
 # --- target schema check before the first write (robustness, project 5) ---
 
 from polyglotimportcsv import reporting  # noqa: E402
@@ -1384,6 +1504,15 @@ def test_schema_check_passes_and_the_import_goes_on(tmp_path, capsys):
     assert ("postgres", "events", 10) in written
     out = capsys.readouterr().out
     assert out.index("→ Validate data") < out.index("→ Check target schema") < out.index("→ Write")
+
+
+def test_the_schema_check_is_timed(tmp_path):
+    cfg = _events(tmp_path)
+    collector = MetricsCollector()
+    run_import(cfg, sink_factories=_factories(), collector=collector,
+               schema_factories={"postgres": lambda c: _SchemaSink("postgres")})
+    (rec,) = [r for r in collector.to_records() if r["phase"] == "schema"]
+    assert rec["dbms"] == "(targets)" and rec["rows"] == 0 and rec["seconds"] >= 0
 
 
 def test_schema_check_covers_every_each_partition(tmp_path):

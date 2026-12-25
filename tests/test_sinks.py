@@ -196,7 +196,11 @@ def test_ensure_partition_issues_create_table_ddl():
     sink.ensure_partition("inventory", binding)
 
     assert any("CREATE TABLE IF NOT EXISTS" in s for s in conn.cur.executed)
-    assert any('"inventory"' in s for s in conn.cur.executed)
+    (ddl,) = [s for s in conn.cur.executed if '"inventory"' in s]
+    # ON CONFLICT (the first-wins dedupe across batches) and the foreign keys added at
+    # close() both need the key the table is created with.
+    keys = [f'"{fk}"' for fk, spec in INVENTORY_CFG["columns"].items() if spec.get("is_key")]
+    assert keys and f"PRIMARY KEY ({', '.join(keys)})" in ddl
     assert sink._created["inventory"] is binding.cfg
 
 
@@ -219,6 +223,14 @@ def test_ensure_partition_of_an_entity_without_a_key_needs_no_primary_key():
     sink = PostgresSink({"schema": "public"}, connection_factory=lambda c: conn)
 
     sink.ensure_partition("inventory", _bind_sample("inventory", pkless_cfg, _stock_sample(), "stock"))
+
+
+def test_the_connection_is_in_autocommit():
+    """The sink never commits: without autocommit close() would roll every row back,
+    and abort() would lose what a failed load had written."""
+    conn = _FakeConn()
+    PostgresSink({"schema": "public"}, connection_factory=lambda c: conn)
+    assert conn.autocommit is True
 
 
 def test_write_batch_inserts_deduped_rows_with_on_conflict():
@@ -348,6 +360,24 @@ def test_close_issues_fk_ddl_when_relationships_present_and_closes_connection():
 
     assert any("ALTER TABLE" in s for s in conn.cur.executed)
     assert any("FOREIGN KEY" in s for s in conn.cur.executed)
+    assert conn.closed is True
+
+
+def test_abort_closes_the_connection_without_adding_the_foreign_keys():
+    """A load that stopped half way has not written every table a foreign key links."""
+    relationships = {"product_category": _CONFIG["postgres"]["relationships"]["product_category"]}
+    conn = _FakeConn()
+    sink = PostgresSink(
+        {"schema": "public", "relationships": relationships},
+        connection_factory=lambda c: conn,
+    )
+    sample = _stock_sample()
+    sink.ensure_partition("products", _bind_sample("products", PRODUCTS_CFG, sample, "stock"))
+    conn.cur.executed.clear()
+
+    sink.abort()
+
+    assert conn.cur.executed == []
     assert conn.closed is True
 
 
@@ -920,6 +950,7 @@ class _FakeRedisClient:
         self.pipeline_execs = 0
         self.sets = []
         self.ops = []
+        self.closed = False
 
     def ping(self):
         return True
@@ -933,6 +964,9 @@ class _FakeRedisClient:
             self.pipelines.append(p)
             return p
         return _FakeRedisPipeline(self)
+
+    def close(self):
+        self.closed = True
 
 
 def _user_session_sample():
@@ -1123,10 +1157,27 @@ def test_redis_undo_empty_image_does_nothing():
     assert client.pipelines == []
 
 
-def test_redis_close_is_a_noop():
+@pytest.mark.parametrize("finish", ["close", "abort"])
+def test_redis_close_and_abort_close_the_client(finish):
     client = _FakeRedisClient()
     sink = RedisSink({"connection": {}}, client_factory=lambda c: client)
-    sink.close()  # must not raise
+    getattr(sink, finish)()
+    assert client.closed is True
+
+
+def test_redis_write_batch_is_one_pipeline_however_large_the_batch():
+    """The importer's helper re-chunks at 1000 by default; a sink batch is one."""
+    client = _FakeRedisClient()
+    sink = RedisSink({"connection": {}}, client_factory=lambda c: client)
+    ids = [f"u{i}" for i in range(1500)]
+    batch = pd.DataFrame({
+        "user_id": ids, "user_name": ids, "user_email": ids, "timestamp": ids,
+        SOURCE_COLUMN: ["select_product"] * len(ids),
+    })
+    binding = _bind_sample("user_session", USER_SESSION_CFG, batch, "select_product")
+
+    assert sink.write_batch("user_session", binding, batch) == 1500
+    assert client.pipeline_execs == 1
 
 
 # ---------------------------------------------------------------------------
@@ -1206,7 +1257,7 @@ def test_cassandra_create_schema_issues_keyspace_ddl():
 
     sink.create_schema()
 
-    assert any("CREATE KEYSPACE IF NOT EXISTS ecom" in s for s in session.executes)
+    assert any('CREATE KEYSPACE IF NOT EXISTS "ecom"' in s for s in session.executes)
     assert session.keyspace == "ecom"
 
 
@@ -1506,7 +1557,7 @@ def test_cassandra_drop_structures():
     sink.drop_structure(Structure("keyspace", "ecommerce", True))
     assert session.executes[-2:] == [
         'DROP TABLE IF EXISTS "ecommerce"."user_activity_log";',
-        "DROP KEYSPACE IF EXISTS ecommerce;"]
+        'DROP KEYSPACE IF EXISTS "ecommerce";']
 
 
 def test_cassandra_drop_table_of_a_vanished_keyspace_is_a_noop():
@@ -2282,7 +2333,7 @@ def test_cassandra_plan_and_type_ddl_for_a_group():
     assert binding.entity == "pessoa"
     assert _cassandra_table_ddl("pessoa", ordered_src, pmap, cql_by_src, pk) == (
         'CREATE TABLE IF NOT EXISTS "pessoa" ("cpf" bigint, "nome" text, '
-        '"endereco" frozen<"pessoa_endereco">, PRIMARY KEY (cpf));')
+        '"endereco" frozen<"pessoa_endereco">, PRIMARY KEY ("cpf"));')
     assert ordered_db == ["cpf", "nome", "endereco"]
     assert [_cassandra_type_ddl(g) for g in cassandra_udts(ordered_src)] == [
         'CREATE TYPE IF NOT EXISTS "pessoa_endereco" ("rua" text, "n" bigint, "cidade" text);']
@@ -2335,7 +2386,7 @@ def test_cassandra_flat_entity_plan_unchanged():
     assert _cassandra_table_ddl("user_activity_log", ordered_src, pmap, cql_by_src, pk) == (
         'CREATE TABLE IF NOT EXISTS "user_activity_log" ("user_id" text, "event_time" timestamp, '
         '"event_type" text, "product_id" bigint, "order_number" text, "selected_product_id" text, '
-        '"shopping_cart_id" text, PRIMARY KEY (user_id, event_time));')
+        '"shopping_cart_id" text, PRIMARY KEY ("user_id", "event_time"));')
 
 
 from collections import namedtuple  # noqa: E402
@@ -2632,3 +2683,124 @@ def test_postgres_schema_differences_looks_each_type_up_once():
     conn.cur.table_shapes["tipos_3"] = conn.cur.table_shapes["tipos"]
     sink.schema_differences("tipos_3", _types_binding())
     assert conn.cur.regtype_queries == 5
+
+
+
+
+# ---------------------------------------------------------------------------
+# Review of the sinks: abort, factories, Cassandra columns and types, Neo4j edges
+# ---------------------------------------------------------------------------
+
+
+def _all_sinks():
+    """``(sink, released)`` of each sink built on its fake client: ``released()`` tells
+    whether the client was let go."""
+    conn = _FakeConn()
+    client = _FakeClient()
+    cluster, session = _FakeCassCluster(), _FakeCassSession()
+    redis = _FakeRedisClient()
+    driver = _FakeNeoDriver({"run": [], "tx_run": []})
+    return [
+        (PostgresSink({"schema": "public"}, connection_factory=lambda c: conn),
+         lambda: conn.closed),
+        (MongoSink({"connection": {"database": "shop"}}, client_factory=lambda c: client),
+         lambda: client.closed),
+        (CassandraSink({"connection": {"keyspace": "ecom"}},
+                       session_factory=lambda c: (cluster, session)),
+         lambda: cluster.shutdown_called),
+        (RedisSink({"connection": {}}, client_factory=lambda c: redis), lambda: redis.closed),
+        (Neo4jSink({"connection": {}}, driver_factory=lambda c: driver), lambda: driver.closed),
+    ]
+
+
+def test_every_sink_releases_its_client_when_aborted():
+    for sink, released in _all_sinks():
+        sink.abort()
+        assert released(), type(sink).__name__
+
+
+def test_the_default_factories_build_a_sink_for_every_dbms():
+    from polyglotimportcsv.sinks import default_sink_factories
+    from polyglotimportcsv.validation import DBMS_NAMES
+
+    factories = default_sink_factories()
+    assert set(factories) == set(DBMS_NAMES)
+    assert factories["postgres"] is PostgresSink and factories["neo4j"] is Neo4jSink
+
+
+def test_cassandra_resolves_a_csv_column_position_against_the_source_header(monkeypatch):
+    """Position 2 is the second column of the file, not of the entity's columns."""
+    import polyglotimportcsv.importers.cassandra_importer as ci
+
+    sent = []
+    monkeypatch.setattr(ci, "execute_concurrent_with_args",
+                        lambda s, p, params, **kw: sent.extend(params) or [])
+    session = _FakeCassSession()
+    sink = CassandraSink({"connection": {"keyspace": "ecom"}},
+                         session_factory=lambda c: (_FakeCassCluster(), session))
+    sample = pd.DataFrame({"id": ["k1", "k2"], "x": ["x1", "x2"], "real_name": ["a", "b"],
+                           SOURCE_COLUMN: ["s", "s"]})
+    cfg = {"source": "s", "cassandra_partition": ["id"],
+           "columns": {"name": {"csv_column": 2}, "id": {}}}
+    binding = _bind_sample("t", cfg, sample, "s")
+
+    sink.ensure_partition("t", binding)
+    sink.write_batch("t", binding, sample)
+
+    assert '"name" text' in session.executes[0]
+    assert sorted(sent) == [["k1", "x1"], ["k2", "x2"]]  # partition first, then name <- x
+
+
+@pytest.mark.parametrize("db_type, cql", [
+    ("NUMERIC(14,2)", "double"),
+    ("double precision", "double"),
+    ("SMALLINT", "bigint"),
+    ("DATE", "timestamp"),
+    ("TIMESTAMP WITH TIME ZONE", "timestamp"),
+    ("BOOLEAN", "boolean"),
+    ("VARCHAR(10)", "text"),
+    ("JSONB", "text"),
+])
+def test_cassandra_reads_a_declared_type_like_the_cast(db_type, cql):
+    """A column cast to a number must not be stored as text because its type has
+    parameters or a second word."""
+    from polyglotimportcsv.importers.cassandra_importer import _cassandra_type_for
+
+    assert _cassandra_type_for({"db_type": db_type}, "string") == cql
+
+
+def test_cassandra_quotes_the_key_columns_as_it_quotes_their_definitions():
+    """Unquoted, CQL lowers a name: a mixed-case key column would name no column."""
+    from polyglotimportcsv.importers.cassandra_importer import _primary_key_clause
+
+    assert _primary_key_clause(["UserId"], ["ts"]) == 'PRIMARY KEY ("UserId", "ts")'
+    assert _primary_key_clause(["a", "b"], []) == 'PRIMARY KEY (("a", "b"))'
+
+
+def test_cassandra_give_up_message_shows_the_error_of_a_failed_row(monkeypatch):
+    import polyglotimportcsv.importers.cassandra_importer as ci
+
+    monkeypatch.setattr(ci, "execute_concurrent_with_args", lambda s, p, params, **kw: [
+        (True, "a result") if row == ["ok"] else (False, ValueError("bad value"))
+        for row in params
+    ])
+    with pytest.raises(ImportExecutionError, match=r"\['bad'\] -> bad value"):
+        ci._write_batched(object(), object(), [["ok"], ["bad"]], lambda n: None,
+                          sleep=lambda s: None)
+
+
+def test_neo4j_writes_a_relationship_batch_as_one_unwind():
+    """The engine cuts the edges in write batches; the sink must not cut them again."""
+    rec = {"run": [], "tx_run": []}
+    sink = Neo4jSink({"connection": {}}, driver_factory=lambda c: _FakeNeoDriver(rec))
+    n = 1500
+    chunk = pd.DataFrame({
+        "user_id": [f"u{i}" for i in range(n)], "product_id": [f"p{i}" for i in range(n)],
+        "order_number": [f"o{i}" for i in range(n)], "quantity": ["1"] * n,
+        "price": ["10"] * n, "rating": ["5"] * n, SOURCE_COLUMN: ["purchase"] * n,
+    })
+    from_b = _bind_sample("User", NEO4J_USER_CFG, chunk, "purchase")
+    to_b = _bind_sample("Product", NEO4J_PRODUCT_CFG, chunk, "stock")
+
+    assert sink.write_relationships("PURCHASED", PURCHASED_RSPEC, from_b, to_b, chunk) == n
+    assert len([q for q, _ in rec["tx_run"] if "MERGE (a)" in q]) == 1

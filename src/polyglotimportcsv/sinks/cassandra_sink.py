@@ -3,7 +3,7 @@
 Builds the column plan and DDL/CQL with ``_cassandra_column_plan``,
 ``_cassandra_type_ddl`` (one frozen UDT per group of columns), ``_cassandra_table_ddl``,
 ``_cassandra_insert_cql`` and ``_cassandra_keyspace_ddl``,
-shapes rows with ``_row_values``, and writes them with ``_write_batched``
+shapes each batch with ``_batch_values``, and writes them with ``_write_batched``
 (``execute_concurrent_with_args``, concurrency 64).
 """
 
@@ -20,7 +20,9 @@ from polyglotimportcsv.importers.cassandra_importer import (
     _cassandra_keyspace_ddl,
     _cassandra_table_ddl,
     _cassandra_type_ddl,
+    _quoted,
     _default_cassandra_session,
+    _batch_values,
     _execute_concurrent,
     _row_values,
     _write_batched,
@@ -113,10 +115,9 @@ class CassandraSink:
         if partition_name in self._tables:
             return
         self._ensure_keyspace_set()
-        # No source-CSV header is available at bind time; declared columns
-        # (binding.cfg keys) stand in for it. This resolves correctly for the
-        # common case (no `csv_column` override), matching write_batch's
-        # column plan below since batches carry the same field-key columns.
+        # The binding's kinds name every column of its source, in header order: the
+        # columns the batches carry, so a `csv_column` (by name or by position)
+        # resolves to the column its rows hold (``_plan``).
         pmap, ordered_src, ordered_db, cql_by_src, pk_clause = self._plan(partition_name, binding)
         self._ensure_types([g for g in cassandra_udts(ordered_src) if g.udt not in self._udts])
         ddl = _cassandra_table_ddl(partition_name, ordered_src, pmap, cql_by_src, pk_clause)
@@ -126,7 +127,7 @@ class CassandraSink:
         self._tables[partition_name] = (prepared, ordered_src, cql_by_src)
 
     def _plan(self, partition_name: str, binding: EntityBinding):
-        csv_columns = list(binding.cfg.get("columns") or {})
+        csv_columns = list(binding.kinds)
         return _cassandra_column_plan(
             binding.cfg, binding.kinds, csv_columns, entity=binding.entity or partition_name
         )
@@ -196,7 +197,7 @@ class CassandraSink:
 
     def write_batch(self, partition_name: str, binding: EntityBinding, batch: pd.DataFrame) -> int:
         prepared, ordered_src, cql_by_src = self._tables[partition_name]
-        params_list = [_row_values(row, ordered_src, cql_by_src) for row in iter_rows(batch)]
+        params_list = _batch_values(batch, ordered_src, cql_by_src)
         if not params_list:
             return 0
         # ordered_src starts with the partition then the cluster columns, i.e. the primary key.
@@ -326,7 +327,10 @@ class CassandraSink:
                 if self._keyspace_exists():
                     raise
         elif structure.kind == "keyspace":
-            self._session.execute(f"DROP KEYSPACE IF EXISTS {structure.name};")
+            self._session.execute(f"DROP KEYSPACE IF EXISTS {_quoted(structure.name)};")
 
     def close(self) -> None:
+        self._cluster.shutdown()
+
+    def abort(self) -> None:
         self._cluster.shutdown()

@@ -178,6 +178,7 @@ def run_check(
 ) -> DbmsCheckReport:
     """Check the DBMS the import would use and return the report (CLI --check-dbms)."""
     config_path = Path(config_path)
+    only = None if only is None else tuple(only)  # read more than once below
     banner("Polyglot Import CSV", subtitle="mode: check")
     step("Load config", str(config_path))
     config = load_config(config_path, dbms_config_path)
@@ -445,6 +446,7 @@ def run_import(
     (injected sinks skip the check unless the caller opts in).
     """
     config_path = Path(config_path)
+    only = None if only is None else tuple(only)  # read more than once below
     banner("Polyglot Import CSV", subtitle=f"mode: {'dry-run' if dry_run else 'import'}")
     collector = collector if collector is not None else metrics.MetricsCollector()
 
@@ -514,7 +516,12 @@ def run_import(
         schema_factories = default_sink_factories()
     if schema_factories is not None and any(d in plan.dbms_names for d in CHECKED_DBMS):
         step("Check target schema")
-        diffs = check_target_schema(report.partitions, plan.config, schema_factories)
+        start = time.perf_counter()
+        try:
+            diffs = check_target_schema(report.partitions, plan.config, schema_factories)
+        finally:
+            collector.record("(targets)", "*", metrics.SCHEMA_PHASE, rows=0,
+                             seconds=time.perf_counter() - start)
         if diffs:
             for line in format_differences(diffs):
                 error(line)
@@ -524,6 +531,7 @@ def run_import(
             )
 
     journal: Optional[RunJournal] = None
+    journal_removed = False
     if not rollback:
         warn("Rollback is off (--no-rollback): a failed write leaves partial data in the DBMS.")
     factories = sink_factories or default_sink_factories()
@@ -586,6 +594,8 @@ def run_import(
             sizes["journal_bytes"] = collector.journal_bytes = journal.size_bytes
             if remove_journal(journal):
                 kv("Rollback journal", f"{sizes['journal_bytes']} bytes, removed")
+            else:
+                journal.release()  # finished: what is left is for find_journals to clear
     lines = _summary_lines(counts)
     _print_summary(lines, collector, benchmark, config_path, plan, sizes)
     success(f"Finished import — {len(lines)} partition(s) written")

@@ -13,6 +13,9 @@ host and the git commit:
   in ``--journal-dir``), time ``refs()`` 10 times and ``try_lock`` + marker +
   ``release`` 1000 times. With ``--src PATH`` the package is imported from that
   checkout instead (an older one has no ``try_lock``: only ``refs()`` is timed).
+- ``--schema-runs N``: one import of ``data/ecommerce`` so its tables exist, then N
+  imports that repeat the load; each reports the seconds of its target schema check
+  (the ``schema`` phase, PostgreSQL and Cassandra) and of the whole import.
 
 Needs the containers of ``docker-compose.yml`` up for the check and boot experiments;
 it stops and restarts single containers and brings them back with
@@ -239,11 +242,31 @@ def journal_experiment(megabytes: int, folder: Path) -> Dict[str, Any]:
     return result
 
 
+def schema_experiment(runs: int) -> Dict[str, Any]:
+    from polyglotimportcsv.metrics import SCHEMA_PHASE, MetricsCollector
+    from polyglotimportcsv.runner import run_import
+
+    cfg = REPO / "data" / "ecommerce" / "import_config.json"
+    dbms = REPO / "data" / "ecommerce" / "dbms_config.json"
+    run_import(cfg, dbms_config_path=dbms, show_data=False)  # the tables exist from here on
+    schema, total = [], []
+    for _ in range(runs):
+        collector = MetricsCollector()
+        start = time.perf_counter()
+        run_import(cfg, dbms_config_path=dbms, show_data=False, collector=collector)
+        total.append(time.perf_counter() - start)
+        (rec,) = [r for r in collector.to_records() if r["phase"] == SCHEMA_PHASE]
+        schema.append(rec["seconds"])
+    return {"config": "data/ecommerce/import_config.json", "schema_samples": schema,
+            "import_samples": total, "schema": _summary(schema), "import": _summary(total)}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--check-runs", type=int, default=0)
     parser.add_argument("--boot", action="store_true")
     parser.add_argument("--journal-mb", type=int, default=0)
+    parser.add_argument("--schema-runs", type=int, default=0)
     parser.add_argument("--journal-dir", type=Path,
                         default=Path(tempfile.gettempdir()) / "pic-measure-journal")
     parser.add_argument("--src", type=Path, help="import polyglotimportcsv from this checkout")
@@ -265,6 +288,8 @@ def main() -> None:
     if args.journal_mb:
         jobs.append((f"journal-{args.label}",
                      lambda: journal_experiment(args.journal_mb, args.journal_dir)))
+    if args.schema_runs:
+        jobs.append(("schema", lambda: schema_experiment(args.schema_runs)))
     for name, job in jobs:
         print(f"{name}...", flush=True)
         data = {"meta": _meta(src), "result": job()}

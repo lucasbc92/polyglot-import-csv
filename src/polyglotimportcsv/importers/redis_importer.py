@@ -6,8 +6,7 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 
 import redis
 
-from polyglotimportcsv.row_shaping import redis_hash_from_row, redis_payload_from_row
-from polyglotimportcsv.row_view import iter_rows
+from polyglotimportcsv.row_shaping import redis_payloads
 
 #: A JSON string (``value_type`` json, the default) or the fields of a hash.
 RedisValue = Union[str, Dict[str, str]]
@@ -29,18 +28,7 @@ def _default_redis_client(conn: Dict[str, Any], timeout: Optional[float] = None)
 
 
 def _kv_pairs(part_df, entity_cfg) -> List[Tuple[str, RedisValue]]:
-    shape = (
-        redis_hash_from_row
-        if entity_cfg.get("value_type", "json") == "hash"
-        else redis_payload_from_row
-    )
-    pairs: List[Tuple[str, RedisValue]] = []
-    for row in iter_rows(part_df):
-        try:
-            pairs.append(shape(row, entity_cfg))
-        except ValueError:
-            continue
-    return pairs
+    return redis_payloads(part_df, entity_cfg)
 
 
 def _write_batched(client, pairs: List[Tuple[str, RedisValue]], advance, batch: int = 1000) -> int:

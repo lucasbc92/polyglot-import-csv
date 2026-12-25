@@ -30,7 +30,7 @@ from polyglotimportcsv.importers.cassandra_importer import (  # noqa: E402
 
 def test_keyspace_ddl_without_replication_is_unchanged():
     assert _cassandra_keyspace_ddl("k") == (
-        "CREATE KEYSPACE IF NOT EXISTS k WITH replication = "
+        'CREATE KEYSPACE IF NOT EXISTS "k" WITH replication = '
         "{'class': 'SimpleStrategy', 'replication_factor': 1};")
 
 

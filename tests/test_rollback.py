@@ -291,3 +291,17 @@ def test_rollback_run_turns_an_unreadable_journal_into_a_business_error(tmp_path
         rollback_run(j, f, cfgs("postgres"))
     assert built == {}
     j.release()
+
+
+def test_corrupt_message_with_older_runs_pending_says_to_roll_them_back(tmp_path):
+    from polyglotimportcsv.business_exception import JournalCorruptError
+    from polyglotimportcsv.rollback import corrupt_journal_message
+
+    j = make_journal(tmp_path, [])
+    exc = JournalCorruptError(j.path / "entries.bin", 8)
+    with_older = corrupt_journal_message(exc, j, tmp_path, 1, 2)
+    assert "imports work again" not in with_older.split("then")[0]
+    assert "run --rollback again" in with_older
+    alone = corrupt_journal_message(exc, j, tmp_path, 0, 0)
+    assert "imports work again" in alone and "--rollback again" not in alone
+    j.release()

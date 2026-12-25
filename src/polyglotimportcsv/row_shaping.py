@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import pandas as pd
 
@@ -17,6 +17,7 @@ from polyglotimportcsv.entity_utils import (
     resolve_csv_column,
     target_field_name,
 )
+from polyglotimportcsv.row_view import iter_rows
 
 
 def _row_cell(row: pd.Series, field_key: str, spec: Dict[str, Any]) -> Any:
@@ -62,19 +63,44 @@ def cell_scalar(val: Any) -> Any:
     return val
 
 
-def _build_document_from_columns(row: pd.Series, columns: Dict[str, Any]) -> Dict[str, Any]:
-    doc: Dict[str, Any] = {}
+#: A document's fields, resolved once per batch: ``(target name, CSV column)`` for a
+#: leaf, ``(field name, sub-plan)`` for a nested document. An array is not in it.
+_DocumentPlan = List[Tuple[str, Any]]
+
+
+def _document_plan(columns: Dict[str, Any], csv_columns: Sequence[str]) -> _DocumentPlan:
+    plan: _DocumentPlan = []
     for field_key, node in (columns or {}).items():
         if is_column_spec(node):
-            doc[target_field_name(field_key, node)] = _row_cell(row, field_key, node)
+            plan.append(
+                (target_field_name(field_key, node), resolve_csv_column(field_key, node, csv_columns))
+            )
         elif is_column_branch(node):
-            doc[field_key] = _build_document_from_columns(row, node)
-    return doc
+            plan.append((field_key, _document_plan(node, csv_columns)))
+    return plan
+
+
+def _document(row: Any, plan: _DocumentPlan) -> Dict[str, Any]:
+    return {
+        name: _document(row, src) if isinstance(src, list) else cell_scalar(row.get(src))
+        for name, src in plan
+    }
+
+
+def _build_document_from_columns(row: pd.Series, columns: Dict[str, Any]) -> Dict[str, Any]:
+    return _document(row, _document_plan(columns, row.index))
 
 
 def mongo_document_from_row(row: pd.Series, entity_cfg: Dict[str, Any]) -> Dict[str, Any]:
     """Build one BSON-ready dict from a CSV row (recursive columns; an array is skipped)."""
     return _build_document_from_columns(row, entity_cfg.get("columns") or {})
+
+
+def mongo_documents(df: pd.DataFrame, entity_cfg: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """One BSON-ready dict per row of ``df`` (an array is skipped). The entity's columns
+    are resolved once for the batch, not once per row."""
+    plan = _document_plan(entity_cfg.get("columns") or {}, df.columns)
+    return [_document(row, plan) for row in iter_rows(df)]
 
 
 def mongo_item_from_row(row: pd.Series, template: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -88,19 +114,41 @@ def mongo_item_from_row(row: pd.Series, template: Dict[str, Any]) -> Optional[Di
     return _build_document_from_columns(row, template)
 
 
+#: A Redis entity resolved once per batch: its key parts and its value fields, each
+#: ``(target name, CSV column)``, and its ``key_template``.
+_RedisPlan = Tuple[_DocumentPlan, _DocumentPlan, Optional[str]]
+
+
+def _redis_plan(entity_cfg: Dict[str, Any], csv_columns: Sequence[str]) -> _RedisPlan:
+    keys: _DocumentPlan = []
+    values: _DocumentPlan = []
+    for field_key, _, spec in flat_leaf_columns(entity_cfg):
+        pair = (target_field_name(field_key, spec), resolve_csv_column(field_key, spec, csv_columns))
+        (keys if spec.get("is_key") else values).append(pair)
+    if not keys:
+        raise ValueError("Redis entity requires at least one is_key column for the key name")
+    return keys, values, entity_cfg.get("key_template")
+
+
+def _json_value(row: Any, plan: _RedisPlan) -> tuple[str, str]:
+    return _redis_key(row, plan), json.dumps(_document(row, plan[1]), default=str)
+
+
+def _hash_value(row: Any, plan: _RedisPlan) -> tuple[str, Dict[str, str]]:
+    fields: Dict[str, str] = {}
+    for name, src in plan[1]:
+        value = cell_scalar(row.get(src))
+        if value is not None:
+            fields[name] = _hash_text(value)
+    return _redis_key(row, plan), fields
+
+
 def redis_payload_from_row(row: pd.Series, entity_cfg: Dict[str, Any]) -> tuple[str, str]:
     """Return (redis_key, redis_value_json) for a row.
 
     The key comes from ``_redis_key``; the value holds every other column.
     """
-    key = _redis_key(row, entity_cfg)
-    payload: Dict[str, Any] = {}
-    for field_key, _, spec in flat_leaf_columns(entity_cfg):
-        if spec.get("is_key"):
-            continue
-        name = target_field_name(field_key, spec)
-        payload[name] = _row_cell(row, field_key, spec)
-    return key, json.dumps(payload, default=str)
+    return _json_value(row, _redis_plan(entity_cfg, row.index))
 
 
 def redis_hash_from_row(row: pd.Series, entity_cfg: Dict[str, Any]) -> tuple[str, Dict[str, str]]:
@@ -109,15 +157,22 @@ def redis_hash_from_row(row: pd.Series, entity_cfg: Dict[str, Any]) -> tuple[str
     One field per non-key column, holding ``_hash_text`` of the cell; a null cell
     leaves its field out (a hash cannot hold a null).
     """
-    key = _redis_key(row, entity_cfg)
-    fields: Dict[str, str] = {}
-    for field_key, _, spec in flat_leaf_columns(entity_cfg):
-        if spec.get("is_key"):
+    return _hash_value(row, _redis_plan(entity_cfg, row.index))
+
+
+def redis_payloads(df: pd.DataFrame, entity_cfg: Dict[str, Any]) -> List[tuple[str, Any]]:
+    """``(redis_key, value)`` of every row of ``df`` whose key has no empty part: a JSON
+    string, or the fields of a hash with ``value_type: hash``. The entity's columns are
+    resolved once for the batch, not once per row."""
+    plan = _redis_plan(entity_cfg, df.columns)
+    shape = _hash_value if entity_cfg.get("value_type", "json") == "hash" else _json_value
+    pairs = []
+    for row in iter_rows(df):
+        try:
+            pairs.append(shape(row, plan))
+        except ValueError:
             continue
-        value = _row_cell(row, field_key, spec)
-        if value is not None:
-            fields[target_field_name(field_key, spec)] = _hash_text(value)
-    return key, fields
+    return pairs
 
 
 def _hash_text(value: Any) -> str:
@@ -128,7 +183,7 @@ def _hash_text(value: Any) -> str:
     return json.loads(text) if text.startswith('"') else text
 
 
-def _redis_key(row: pd.Series, entity_cfg: Dict[str, Any]) -> str:
+def _redis_key(row: Any, plan: _RedisPlan) -> str:
     """The Redis key of a row.
 
     Built from every ``is_key`` column, in mapping order: through ``key_template``
@@ -136,17 +191,13 @@ def _redis_key(row: pd.Series, entity_cfg: Dict[str, Any]) -> str:
     bare value of a single part, else the parts joined by ``:``. An empty part
     raises ``ValueError``.
     """
+    keys, _, template = plan
     parts: Dict[str, Any] = {}
-    for field_key, _, spec in flat_leaf_columns(entity_cfg):
-        if not spec.get("is_key"):
-            continue
-        value = row[resolve_csv_column(field_key, spec, row.index)]
+    for name, src in keys:
+        value = row[src]
         if value is None or (not isinstance(value, str) and pd.isna(value)) or value == "":
             raise ValueError("Redis key column value is null")
-        parts[target_field_name(field_key, spec)] = value
-    if not parts:
-        raise ValueError("Redis entity requires at least one is_key column for the key name")
-    template = entity_cfg.get("key_template")
+        parts[name] = value
     if template:
         return re.sub(r"\{([^{}]+)\}", lambda m: str(parts[m.group(1)]), template)
     return ":".join(str(v) for v in parts.values())

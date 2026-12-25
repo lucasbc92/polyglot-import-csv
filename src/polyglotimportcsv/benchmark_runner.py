@@ -322,6 +322,9 @@ def run_matrix(
                     extra["sink_factories"] = failing_sink_factories(
                         default_sink_factories(), dbms=target, point=point, after_batches=1
                     )
+                    # Injected sinks would turn the schema check off: keep it, as a
+                    # real import runs it.
+                    extra["schema_factories"] = default_sink_factories()
                 collector = MetricsCollector()
                 # Measure whole-import peak memory, the figure the chunk size
                 # trades against time.

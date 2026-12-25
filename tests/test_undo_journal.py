@@ -433,12 +433,24 @@ def test_delete_releases_the_lock_only_after_the_header_is_gone(tmp_path, monkey
     assert seen == {"header_left": False}
 
 
-def test_delete_releases_the_lock_even_when_the_header_cannot_be_removed(tmp_path, monkeypatch):
+def test_delete_keeps_the_lock_when_the_header_cannot_be_removed(tmp_path, monkeypatch):
+    # The journal is still there: released, it would be pending to every other
+    # process while its owner (an import about to roll back) still uses it.
     j = RunJournal.create(tmp_path, _header())
-    monkeypatch.setattr(Path, "unlink", lambda self, *a, **k: (_ for _ in ()).throw(PermissionError("x")))
-    with pytest.raises(PermissionError):
+    unlink = Path.unlink
+
+    def refuse(self, *a, **k):
+        if self.name == "header.json":
+            raise PermissionError("locked")
+        return unlink(self, *a, **k)
+
+    monkeypatch.setattr(Path, "unlink", refuse)
+    with pytest.raises(OSError):
         j.delete()
     monkeypatch.undo()
+    assert j._lock_fh is not None
+    assert RunJournal.open(j.path).try_lock() is False
+    j.release()
     pending, running = find_journals(tmp_path)
     assert running == [] and [p.header.run_id for p in pending] == ["run-1"]
 

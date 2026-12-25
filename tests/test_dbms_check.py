@@ -442,6 +442,28 @@ def test_a_login_that_hangs_counts_as_starting_within_the_timeout(tmp_path):
     assert "no answer within 0.2 s" in report.statuses[0].error
 
 
+def test_a_hung_login_leaves_only_daemon_threads(tmp_path):
+    """A login that never answers must not keep the process alive at exit."""
+    import threading
+
+    release = threading.Event()
+
+    def hang(dbms, entry, timeout):
+        release.wait(30)
+
+    try:
+        start = time.perf_counter()
+        report = check_dbms(["redis"], _cfg(), tmp_path / "d.json", probe_fn=lambda ep: True,
+                            login_fn=hang, login_timeout=0.2)
+        assert time.perf_counter() - start < 3
+        assert report.statuses[0].state == STARTING
+        hung = [t for t in threading.enumerate() if t.is_alive() and t.name.startswith("dbms-login-")]
+        assert [t.name for t in hung] == ["dbms-login-redis"]
+        assert all(t.daemon for t in hung)
+    finally:
+        release.set()
+
+
 def test_each_status_carries_its_seconds(tmp_path):
     def slow(dbms, entry, timeout):
         time.sleep(0.05)

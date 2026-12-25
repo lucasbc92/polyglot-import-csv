@@ -11,8 +11,10 @@ from polyglotimportcsv.row_shaping import (
     flatten_entity_dataframe,
     mongo_document_from_row,
     mongo_item_from_row,
+    mongo_documents,
     redis_hash_from_row,
     redis_payload_from_row,
+    redis_payloads,
 )
 from polyglotimportcsv.sources import SourceData
 
@@ -201,3 +203,34 @@ def test_mongo_item_partly_empty_is_kept():
 def test_parent_document_skips_the_array():
     cfg = {"columns": {"order_number": {"is_key": True}, "itens": [TEMPLATE]}}
     assert mongo_document_from_row(pd.Series({"order_number": 1, "product_id": "p1"}), cfg) == {"order_number": 1}
+
+
+# -- Shaping a whole batch ------------------------------------------------------------
+
+
+def test_documents_of_a_batch_equal_those_built_row_by_row():
+    df = pd.DataFrame({"cat_id": ["10", "11"], "name": ["Books", "Games"], "extra": ["x", "y"]})
+    ecfg = {"columns": {
+        "name": {},
+        "category": {"id": {"csv_column": 1, "schema_column": "category_id"}},
+        "missing": {"csv_column": "not_in_the_file"},
+        "itens": [TEMPLATE],
+    }}
+    docs = mongo_documents(df, ecfg)
+    assert docs == [mongo_document_from_row(row, ecfg) for _, row in df.iterrows()]
+    assert docs[0] == {"name": "Books", "category": {"category_id": "10"}, "missing": None}
+
+
+def test_redis_payloads_of_a_batch_skip_the_rows_without_a_key():
+    df = pd.DataFrame({"id": ["a", None, "c"], "n": [1, 2, 3]})
+    ecfg = {"columns": {"id": {"is_key": True}, "n": {"schema_column": "count"}}}
+    assert redis_payloads(df, ecfg) == [("a", '{"count": 1}'), ("c", '{"count": 3}')]
+    assert redis_payloads(df, ecfg)[0] == redis_payload_from_row(df.iloc[0], ecfg)
+
+
+def test_redis_payloads_of_a_batch_follow_value_type_and_key_template():
+    df = pd.DataFrame({"rua": ["X", "Y"], "n": [10, None], "nome": ["Ana", "Bia"]})
+    ecfg = {"value_type": "hash", "key_template": "end:{rua}-{n}",
+            "columns": {"rua": {"is_key": True}, "n": {"is_key": True}, "nome": {}}}
+    assert redis_payloads(df, ecfg) == [("end:X-10.0", {"nome": "Ana"})]
+    assert redis_payloads(df, ecfg)[0] == redis_hash_from_row(df.iloc[0], ecfg)

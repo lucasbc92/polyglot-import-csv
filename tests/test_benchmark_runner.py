@@ -615,6 +615,20 @@ def test_failure_runs_inject_into_the_planned_dbms_and_keep_the_rollback_metric(
     assert runs[0]["failure"] == "end"
 
 
+def test_failure_runs_check_the_target_schema(tmp_path, monkeypatch):
+    """The injected failure replaces the sinks, not the schema check a real import runs."""
+    _fake_factories(monkeypatch)
+    seen, given = [], []
+    inner = _failing_importer(seen)
+
+    def importer(config_path, **kw):
+        given.append(kw.get("schema_factories"))
+        return inner(config_path, **kw)
+
+    _matrix(tmp_path, importer, failure="middle")
+    assert given and given[-1] is not None and set(given[-1]) == set(_THREE)
+
+
 def test_failure_uses_the_dbms_order_not_the_order_of_only(tmp_path, monkeypatch):
     _fake_factories(monkeypatch)
     seen = []

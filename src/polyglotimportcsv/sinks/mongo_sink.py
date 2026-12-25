@@ -1,6 +1,6 @@
 """MongoSink: DbmsSink adapter for MongoDB.
 
-Shapes each row into a document with ``mongo_document_from_row``. An entity with an
+Shapes each batch into documents with ``mongo_documents``. An entity with an
 array of subdocuments is built in MongoDB row by row: the first row of a key in the
 import replaces the document, the next ones ``$push`` their item (``_array_ops``).
 """
@@ -15,7 +15,7 @@ from pymongo.errors import DuplicateKeyError, OperationFailure
 
 from polyglotimportcsv.business_exception import ImportExecutionError
 from polyglotimportcsv.entity_utils import entity_array, flat_leaf_columns, target_field_name
-from polyglotimportcsv.row_shaping import mongo_document_from_row, mongo_item_from_row
+from polyglotimportcsv.row_shaping import mongo_documents, mongo_item_from_row
 from polyglotimportcsv.row_view import iter_rows
 from polyglotimportcsv.stream_binding import EntityBinding
 from polyglotimportcsv.undo_journal import BeforeImage, Structure
@@ -104,7 +104,7 @@ class MongoSink:
             if ops:
                 self.db[partition_name].bulk_write(ops, ordered=True)
             return len(ops)
-        docs = [mongo_document_from_row(row, binding.cfg) for row in iter_rows(batch)]
+        docs = mongo_documents(batch, binding.cfg)
         if not docs:
             return 0
         keys = mongo_key_fields(binding.cfg)
@@ -122,8 +122,7 @@ class MongoSink:
         keys = mongo_key_fields(cfg)
         seen = self._seen.setdefault(partition_name, set())
         ops: list = []
-        for row in iter_rows(batch):
-            parent = mongo_document_from_row(row, cfg)
+        for row, parent in zip(iter_rows(batch), mongo_documents(batch, cfg)):
             item = mongo_item_from_row(row, template)
             key = tuple(parent[k] for k in keys)
             flt = dict(zip(keys, key))
@@ -152,8 +151,7 @@ class MongoSink:
         fields = mongo_key_fields(binding.cfg)
         keys: List[tuple] = []
         seen = set()
-        for row in iter_rows(batch):
-            doc = mongo_document_from_row(row, binding.cfg)
+        for doc in mongo_documents(batch, binding.cfg):
             key = tuple(doc[k] for k in fields)
             if key not in seen:
                 seen.add(key)
@@ -191,4 +189,7 @@ class MongoSink:
             self.db.drop_collection(structure.name)
 
     def close(self) -> None:
+        self._client.close()
+
+    def abort(self) -> None:
         self._client.close()

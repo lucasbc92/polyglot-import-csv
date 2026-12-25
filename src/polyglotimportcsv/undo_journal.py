@@ -352,13 +352,12 @@ class RunJournal:
         the run no longer counts as pending even if the rest cannot be removed (that
         part is best-effort). The lock is released only after that, so no other
         process sees an unlocked run that still has a header. A header that cannot
-        be removed raises ``OSError`` (the lock is released all the same): the
-        journal is still there, and the caller must say so.
+        be removed raises ``OSError`` and the lock stays held: the journal is still
+        there, and its owner (an import about to roll it back, say) still uses it.
+        The caller says so and releases it when it is done with it.
         """
-        try:
-            (self.path / _HEADER).unlink(missing_ok=True)
-        finally:
-            self.release()
+        (self.path / _HEADER).unlink(missing_ok=True)
+        self.release()
         shutil.rmtree(self.path, ignore_errors=True)
 
 

@@ -31,7 +31,7 @@ from inspect_persisted_data import CLEANERS
 
 from polyglotimportcsv.benchmark_runner import run_matrix
 from polyglotimportcsv.config_parser import load_config
-from polyglotimportcsv.metrics import CHECK_PHASE
+from polyglotimportcsv.metrics import PRE_WRITE_PHASES
 from polyglotimportcsv.reporting import print_rich, setup_reporting
 from polyglotimportcsv.runner import run_import
 from polyglotimportcsv.stream_source import DEFAULT_CHUNK_MB, MAX_CHUNK_MB, MIN_CHUNK_MB
@@ -57,9 +57,9 @@ def reported_seconds(run: Dict[str, Any]) -> float:
 
     Sums every phase the consolidated report keeps, so the number compared here is
     the one that ends up in the results, not some separate wall-clock measure. The
-    DBMS check is not one of them (see ``median_results``).
+    DBMS check and the schema check are not among them (see ``median_results``).
     """
-    return sum(rec["seconds"] for rec in run["records"] if rec["phase"] != CHECK_PHASE)
+    return sum(rec["seconds"] for rec in run["records"] if rec["phase"] not in PRE_WRITE_PHASES)
 
 
 def summarize(

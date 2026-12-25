@@ -34,6 +34,11 @@ def test_reported_seconds_leaves_the_check_out():
     assert ab.reported_seconds(run) == 1.5
 
 
+def test_reported_seconds_leaves_the_schema_check_out():
+    run = {"records": [{"phase": "schema", "seconds": 4.0}, {"phase": "write", "seconds": 1.5}]}
+    assert ab.reported_seconds(run) == 1.5
+
+
 def test_summarize_reports_overhead_per_chunk_size():
     traced = [_run(8, 1.2), _run(64, 2.0)]
     untraced = [_run(8, 1.0), _run(64, 1.0)]

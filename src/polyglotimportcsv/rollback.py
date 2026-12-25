@@ -75,10 +75,14 @@ def corrupt_journal_message(
         counts += f"; {newer_done} newer run(s) were rolled back"
     if older_pending:
         counts += f"; {older_pending} older run(s) still pending"
+    if older_pending:
+        after = (", then run --rollback again for the older run(s); imports work again after "
+                 "that. Its before-images stay in the moved folder for inspection.")
+    else:
+        after = ": imports work again, and its before-images stay in the moved folder for inspection."
     return (
         f"{exc}, so run {journal.header.run_id} cannot be rolled back{counts}. To go on without "
-        f"it, move that folder ({journal.path}) out of {root}: imports work again, and its "
-        "before-images stay in the moved folder for inspection."
+        f"it, move that folder ({journal.path}) out of {root}{after}"
     )
 
 

@@ -204,3 +204,12 @@ def test_median_results_leave_the_dbms_check_out():
                            "rows": 0, "seconds": 4.0, "rows_per_second": None})
     results = br.median_results([run])
     assert [r["phase"] for r in results] == ["write"]
+
+
+def test_pre_write_phases_stay_out_of_the_medians():
+    """The DBMS check and the schema check come before the write: measured on their own."""
+    run = _run(1000, "multi", 0, 0.2)
+    for phase in ("check", "schema"):
+        run["records"].append({"dbms": "postgres", "entity": "*", "phase": phase,
+                               "rows": 0, "seconds": 4.0, "rows_per_second": None})
+    assert [r["phase"] for r in br.median_results([run])] == ["write"]

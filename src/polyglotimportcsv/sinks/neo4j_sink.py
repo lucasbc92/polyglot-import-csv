@@ -5,8 +5,8 @@ are written by a second pass driven by ``stream_runner`` calling ``write_relatio
 Relationships need every node set to exist before edge insertion, which requires
 two streaming passes over the entity/relationship sources.
 
-Shapes node properties with ``props_from_row`` and writes them with the batched
-helper ``_merge_nodes_batched`` (UNWIND). A repeated key replaces the node's
+Shapes node properties with ``node_props`` (columns resolved once per batch) and
+writes them with the batched helper ``_merge_nodes_batched`` (UNWIND). A repeated key replaces the node's
 properties (``SET n = row.props``); the UNWIND runs in order, so the last row wins.
 """
 
@@ -25,9 +25,8 @@ from polyglotimportcsv.importers.neo4j_importer import (
     _merge_rels_batched,
     _rel_rows_for_batch,
     _sanitize_label,
-    props_from_row,
+    node_props,
 )
-from polyglotimportcsv.row_view import iter_rows
 from polyglotimportcsv.stream_binding import EntityBinding
 from polyglotimportcsv.undo_journal import BeforeImage, Structure
 
@@ -156,7 +155,7 @@ class Neo4jSink:
         # A row missing any key part makes no node; a repeated key is sent as is, the last
         # row wins.
         props_list = [
-            props for props in (props_from_row(row, binding.cfg) for row in iter_rows(batch))
+            props for props in node_props(batch, binding.cfg)
             if all(props.get(k) is not None for k in keys)
         ]
         if not props_list:
@@ -189,7 +188,7 @@ class Neo4jSink:
             return 0
         return _merge_rels_batched(
             self._session, from_label, cols.from_keys, to_label, cols.to_keys,
-            rel_type, cols.merge_keys, rows, advance=lambda n: None,
+            rel_type, cols.merge_keys, rows, advance=lambda n: None, batch=len(rows),
         )
 
     # -- undo journal ---------------------------------------------------------
@@ -222,7 +221,7 @@ class Neo4jSink:
         """
         names = key_names(binding.cfg, partition_name)
         label = _sanitize_label(partition_name)
-        keys = _key_tuples((props_from_row(r, binding.cfg) for r in iter_rows(batch)), names)
+        keys = _key_tuples(node_props(batch, binding.cfg), names)
         absent: List[tuple] = []
         present: List[Dict[str, Any]] = []
         if keys:
@@ -356,4 +355,7 @@ class Neo4jSink:
         return (from_label, to_label, rel_type), cols, rows
 
     def close(self) -> None:
+        self._driver.close()
+
+    def abort(self) -> None:
         self._driver.close()

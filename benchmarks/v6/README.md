@@ -25,6 +25,7 @@ login. The connection settings are those of the live tests (`DBMS_CONFIG` in
     python scripts/measure_project6.py --journal-mb 256 --label branch-runK
     git worktree add --detach <scratch>/main7ff 7ff4f55
     python scripts/measure_project6.py --journal-mb 256 --label 7ff4f55-runK --src <scratch>/main7ff
+    python scripts/measure_project6.py --schema-runs 10
 
 The journal runs alternated between the two commits (7ff4f55, branch, 7ff4f55, branch,
 7ff4f55, branch: `run0` to `run2`) on the same 256 MB journal file. Each JSON file holds
@@ -90,6 +91,23 @@ the corruption check adds nothing measurable (it only runs on a record that fail
 load). `try_lock` + the `rolling_back` marker + `release` took 674, 543 and 661 µs
 (median of 1000 each; at most 2.2 ms) — a few milliseconds for a `--rollback` over a
 handful of journals.
+
+### The schema check
+
+Measured on 2026-12-25 at commit `7ed9318` (`main`), same host. The target schema
+check (project 5) reads the catalog of every PostgreSQL and Cassandra table the
+import writes that already exists. One import of `data/ecommerce` created the tables;
+then 10 real imports repeated the load, each comparing 5 existing tables (4 in
+PostgreSQL, 1 in Cassandra) and recording the `schema` phase (`schema.json`). Seconds,
+median (min–max):
+
+| Schema check | Whole import |
+|---:|---:|
+| 0.21 (0.15–0.31) | 3.95 (1.82–5.97) |
+
+About 5% of an import of the store example. The check costs per table, not per row,
+so its share shrinks as the data grows. A first series of 5 runs, taken while the
+test suite ran on the same computer, gave 0.41 (0.15–0.70) s and was discarded.
 
 ### Not measured
 
@@ -182,6 +200,24 @@ rodada para outra: a checagem de corrupção não acrescenta nada mensurável (e
 num registro que não carrega). `try_lock` + a marca `rolling_back` + `release` levaram
 674, 543 e 661 µs (mediana de 1000 cada; no máximo 2,2 ms): poucos milissegundos para
 um `--rollback` sobre alguns diários.
+
+### A conferência do esquema
+
+Medida em 25/12/2026 no *commit* `7ed9318` (`main`), na mesma máquina. A conferência
+do esquema de destino (projeto 5) lê o catálogo de cada tabela do PostgreSQL e do
+Cassandra que a importação grava e que já existe. Uma importação de `data/ecommerce`
+criou as tabelas; depois, 10 importações reais repetiram a carga, cada uma conferindo
+5 tabelas existentes (4 no PostgreSQL, 1 no Cassandra) e registrando a fase `schema`
+(`schema.json`). Segundos, mediana (mín–máx):
+
+| Conferência do esquema | Importação inteira |
+|---:|---:|
+| 0,21 (0,15–0,31) | 3,95 (1,82–5,97) |
+
+Cerca de 5% de uma importação do exemplo da loja. A conferência custa por tabela, não
+por linha, então a sua parte diminui conforme os dados crescem. Uma primeira série de
+5 rodadas, feita enquanto a suíte de testes rodava no mesmo computador, deu 0,41
+(0,15–0,70) s e foi descartada.
 
 ### Não medido
 

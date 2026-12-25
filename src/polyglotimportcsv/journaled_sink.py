@@ -33,9 +33,10 @@ class JournaledSink:
 
     ``seconds`` is the time spent on snapshots and journal appends (never the inner
     write); ``rows`` sums ``BeforeImage.rows`` over the images journaled.
-    ``write_relationships`` and the ``inspect_*`` hooks exist only when the inner
-    sink has them (a sink that writes relationships without ``snapshot_relationships``
-    fails loudly on the first write), because the engine probes for them with ``getattr``.
+    ``write_relationships`` exists only when the inner sink has it (a sink that writes
+    relationships without ``snapshot_relationships`` fails loudly on the first write),
+    because the engine probes for it with ``getattr``. ``abort`` aborts the inner sink
+    and journals nothing more: the DBMS stays unfinished, for the rollback to undo.
     """
 
     def __init__(self, dbms: str, sink: Any, journal: RunJournal) -> None:
@@ -52,8 +53,6 @@ class JournaledSink:
             if inner is None:
                 raise AttributeError(name)
             return self._write_relationships
-        if name.startswith("inspect_"):
-            return getattr(self._sink, name)  # AttributeError when the sink lacks it
         raise AttributeError(name)
 
     def _append(self, entry: object) -> None:
@@ -114,3 +113,6 @@ class JournaledSink:
         self._append_structures(StructureCreated, self._optional("missing_on_close"))
         self._sink.close()
         self._append(DbmsDone(self.dbms))
+
+    def abort(self) -> None:
+        self._sink.abort()

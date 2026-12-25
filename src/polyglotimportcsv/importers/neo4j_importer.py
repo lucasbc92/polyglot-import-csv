@@ -37,20 +37,37 @@ def _default_neo4j_driver(conn: Dict[str, Any], timeout: Optional[float] = None)
     return driver
 
 
+#: ``(property name, CSV column)`` of every leaf column of an entity, resolved once
+#: against the columns of a batch.
+_Plan = List[Tuple[str, str]]
+
+
+def _node_plan(ecfg: Dict[str, Any], csv_columns) -> _Plan:
+    return [
+        (target_field_name(field_key, spec), resolve_csv_column(field_key, spec, csv_columns))
+        for field_key, _, spec in flat_leaf_columns(ecfg)
+    ]
+
+
+def _props(row, plan: _Plan) -> Dict[str, Any]:
+    return {name: cell_scalar(row.get(src)) for name, src in plan}
+
+
 def props_from_row(row: pd.Series, ecfg: Dict[str, Any]) -> Dict[str, Any]:
     """Build one node's property dict from a CSV row (flat columns only)."""
-    csv_columns = row.index
-    out: Dict[str, Any] = {}
-    for field_key, _, spec in flat_leaf_columns(ecfg):
-        name = target_field_name(field_key, spec)
-        src = resolve_csv_column(field_key, spec, csv_columns)
-        out[name] = cell_scalar(row[src] if src in row.index else None)
-    return out
+    return _props(row, _node_plan(ecfg, row.index))
 
 
 def _key_map(names: Sequence[str], var: str) -> str:
     """Cypher map matching every key property: ``{rua: row.k.rua, n: row.k.n}``."""
     return "{" + ", ".join(f"{k}: {var}.{k}" for k in names) + "}"
+
+
+def node_props(batch: pd.DataFrame, ecfg: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """The property dict of every row of ``batch``; the entity's columns are resolved
+    once for the batch, not once per row."""
+    plan = _node_plan(ecfg, batch.columns)
+    return [_props(row, plan) for row in iter_rows(batch)]
 
 
 def _merge_nodes_batched(
@@ -74,23 +91,26 @@ def _rel_rows_for_batch(dff, from_srcs, to_srcs, from_keys, to_keys, rel_cols, m
 
     ``a`` and ``b`` map each key property of an endpoint to its value, read from the
     columns ``from_srcs`` / ``to_srcs``. A row with any empty endpoint part
-    (``is_empty_reference``) makes no edge and is left out.
+    (``is_empty_reference``) makes no edge and is left out. The edge's columns are
+    resolved once for the batch.
     """
+    columns = list(dff.columns)
+    merge = set(mk_names)
+    plan = [
+        (target_field_name(fk, spec), resolve_csv_column(fk, spec, columns))
+        for fk, spec in rel_cols.items()
+    ]
+    mk_plan = [(name, src) for name, src in plan if name in merge]
+    rest_plan = [(name, src) for name, src in plan if name not in merge]
+    a_plan = list(zip(from_keys, from_srcs))
+    b_plan = list(zip(to_keys, to_srcs))
     rows: List[Tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any], Dict[str, Any]]] = []
     for row in iter_rows(dff):
-        a = {k: cell_scalar(row[c] if c in row.index else None) for k, c in zip(from_keys, from_srcs)}
-        b = {k: cell_scalar(row[c] if c in row.index else None) for k, c in zip(to_keys, to_srcs)}
+        a = _props(row, a_plan)
+        b = _props(row, b_plan)
         if any(is_empty_reference(v) for v in (*a.values(), *b.values())):
             continue
-        rel_props: Dict[str, Any] = {}
-        csv_columns = row.index
-        for field_key, spec in rel_cols.items():
-            name = target_field_name(field_key, spec)
-            src = resolve_csv_column(field_key, spec, csv_columns)
-            rel_props[name] = cell_scalar(row[src] if src in row.index else None)
-        mk_params = {k: rel_props[k] for k in mk_names}
-        rest_props = {k: v for k, v in rel_props.items() if k not in mk_names}
-        rows.append((a, b, rest_props, mk_params))
+        rows.append((a, b, _props(row, rest_plan), _props(row, mk_plan)))
     return rows
 
 

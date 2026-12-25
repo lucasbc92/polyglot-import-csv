@@ -16,7 +16,7 @@ import pytest
 
 from polyglotimportcsv.casting import cast_frame
 from polyglotimportcsv.import_plan import plan_import
-from polyglotimportcsv.importers.cassandra_importer import _row_values
+from polyglotimportcsv.importers.cassandra_importer import _batch_values
 from polyglotimportcsv.importers.neo4j_importer import props_from_row
 from polyglotimportcsv.mapping_resolver import BoundEntity
 from polyglotimportcsv.row_shaping import mongo_document_from_row, redis_payload_from_row
@@ -74,6 +74,20 @@ def _bound(mode):
     return out
 
 
+def _row_values(row, ordered_src, cql_by_src):
+    """The parameters CassandraSink sent per row before they were built per column."""
+    values = []
+    for src in ordered_src:
+        val = row.get(src)
+        if pd.isna(val):
+            values.append(None)
+        elif cql_by_src[src] == "text":
+            values.append(str(val))
+        else:
+            values.append(val)
+    return values
+
+
 def _both_ways(df, fn):
     old = [fn(row) for _, row in df.iterrows()]
     new = [fn(row) for row in iter_rows(df)]
@@ -114,7 +128,8 @@ def test_cassandra_row_values_identical(mode):
         # Alternate text/non-text so both branches of _row_values are exercised.
         cql_by_src = {s: ("text" if i % 2 else "int")
                       for i, s in enumerate(ordered_src)}
-        old, new = _both_ways(be.df, lambda r: _row_values(r, ordered_src, cql_by_src))
+        old = [_row_values(row, ordered_src, cql_by_src) for _, row in be.df.iterrows()]
+        new = _batch_values(be.df, ordered_src, cql_by_src)
         assert old and _typed(old) == _typed(new)
 
 
@@ -129,3 +144,21 @@ def test_row_view_surface_matches_series():
         assert view["b"] == series["b"]
         assert view.get("a") == series.get("a")
         assert view.get("missing") is None
+
+
+def test_iter_rows_never_builds_the_whole_frame_as_one_matrix(monkeypatch):
+    """Equal values do not show it: ``iterrows`` and ``DataFrame.values`` interleave
+    every column into one object matrix, the allocation that aborted a benchmark."""
+    import pandas as pd
+
+    df = pd.DataFrame({"a": ["1", "2"], "b": [1.5, 2.5], "c": ["y", "x"]})
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("the frame was materialized")
+
+    monkeypatch.setattr(pd.DataFrame, "iterrows", forbidden)
+    monkeypatch.setattr(pd.DataFrame, "values", property(forbidden))
+    monkeypatch.setattr(pd.DataFrame, "to_numpy", forbidden)
+
+    rows = [(row["a"], row["b"], row.get("c"), row.get("missing")) for row in iter_rows(df)]
+    assert rows == [("1", 1.5, "y", None), ("2", 2.5, "x", None)]

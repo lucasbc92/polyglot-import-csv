@@ -23,8 +23,9 @@ from __future__ import annotations
 import os
 import socket
 import sys
+import threading
 import time
-from concurrent.futures import ThreadPoolExecutor, wait
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
@@ -394,18 +395,24 @@ def check_dbms(
 
     logins: Dict[str, Tuple[str, str, float]] = {}
     if answering:
-        def timed(dbms: str) -> Tuple[str, str, float]:
-            state, error = _login_state(dbms, dbms_cfg.get(dbms) or {}, login_fn, login_timeout)
-            return state, error, time.perf_counter() - start
+        answers_by_dbms: Dict[str, Tuple[str, str, float]] = {}
 
-        # Not a with-block: a login that hangs is left to finish on its own thread.
-        pool = ThreadPoolExecutor(max_workers=len(answering))
-        futures = {dbms: pool.submit(timed, dbms) for dbms in answering}
-        wait(futures.values(), timeout=login_timeout + 2)
-        pool.shutdown(wait=False)
-        for dbms, future in futures.items():
-            if future.done():
-                logins[dbms] = future.result()
+        def timed(dbms: str) -> None:
+            state, error = _login_state(dbms, dbms_cfg.get(dbms) or {}, login_fn, login_timeout)
+            answers_by_dbms[dbms] = (state, error, time.perf_counter() - start)
+
+        # Daemon threads, not a pool: a login that hangs is left to finish on its own
+        # and does not keep the process alive at exit.
+        threads = [threading.Thread(target=timed, args=(dbms,), name=f"dbms-login-{dbms}",
+                                    daemon=True) for dbms in answering]
+        for thread in threads:
+            thread.start()
+        deadline = time.perf_counter() + login_timeout + 2
+        for thread in threads:
+            thread.join(max(0.0, deadline - time.perf_counter()))
+        for dbms in answering:
+            if dbms in answers_by_dbms:
+                logins[dbms] = answers_by_dbms[dbms]
             else:
                 logins[dbms] = (STARTING, "no answer within {0:g} s".format(login_timeout),
                                 time.perf_counter() - start)

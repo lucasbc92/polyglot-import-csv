@@ -148,13 +148,21 @@ def test_relationships_are_snapshotted_only_when_the_sink_writes_them(tmp_path):
     assert [r.kind for r in j.refs()] == ["BatchImage"]
 
 
-def test_inspect_hooks_are_forwarded_only_when_present(tmp_path):
+def test_abort_reaches_the_inner_sink_and_does_not_mark_the_dbms_done(tmp_path):
+    j = _journal(tmp_path)
+    inner = _Inner(j)
+    inner.abort = lambda: inner.calls.append("abort")
+    JournaledSink("postgres", inner, j).abort()
+    assert inner.calls == ["abort"]
+    assert [r.kind for r in j.refs()] == []
+
+
+def test_inspect_hooks_are_not_forwarded(tmp_path):
+    # Rows are inspected through a RowInspector, never through the writing sink.
     j = _journal(tmp_path)
     inner = _Inner(j)
     inner.inspect_rows = lambda *a: "seen"
-    js = JournaledSink("postgres", inner, j)
-    assert js.inspect_rows() == "seen"
-    assert not hasattr(js, "inspect_unpartitioned_rows")
+    assert not hasattr(JournaledSink("postgres", inner, j), "inspect_rows")
 
 
 def test_rows_and_seconds_count_the_journal_work(tmp_path):

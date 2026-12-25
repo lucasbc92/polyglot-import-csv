@@ -1,7 +1,7 @@
 """RedisSink: DbmsSink adapter for Redis.
 
-Shapes each row into a key-value pair (``_kv_pairs`` -> ``redis_payload_from_row``,
-or ``redis_hash_from_row`` for ``value_type: hash``) and writes the pairs with
+Shapes each batch into key-value pairs (``_kv_pairs`` -> ``redis_payloads``: a JSON value,
+or the fields of a hash for ``value_type: hash``) and writes the pairs with
 ``_write_batched`` (``client.pipeline``: SET, or DEL + HSET for a hash).
 """
 
@@ -95,4 +95,8 @@ class RedisSink:
         """No-op: Redis has no structures."""
 
     def close(self) -> None:
-        """No-op: no resource beyond the client connection is held open."""
+        """Close the client's connection pool."""
+        self._client.close()
+
+    def abort(self) -> None:
+        self._client.close()
