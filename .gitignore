@@ -204,3 +204,7 @@ cython_debug/
 # Pacotes gerados por scripts/package_release.py
 release/
 
+
+# Benchmark campaign leftovers kept locally (markers and checkpoint backups)
+benchmarks/*/*.done
+benchmarks/*/timings/*.bak.json
