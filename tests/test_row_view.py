@@ -17,9 +17,11 @@ import pytest
 from polyglotimportcsv.casting import cast_frame
 from polyglotimportcsv.import_plan import plan_import
 from polyglotimportcsv.importers.cassandra_importer import _batch_values
-from polyglotimportcsv.importers.neo4j_importer import props_from_row
+from polyglotimportcsv.importers.neo4j_importer import _node_plan, _props, node_props
 from polyglotimportcsv.mapping_resolver import BoundEntity
-from polyglotimportcsv.row_shaping import mongo_document_from_row, redis_payload_from_row
+from polyglotimportcsv.row_shaping import (
+    _document, _document_plan, _json_value, _redis_plan, mongo_documents, redis_payloads,
+)
 from polyglotimportcsv.row_view import iter_rows
 from polyglotimportcsv.sources import SOURCE_COLUMN
 from polyglotimportcsv.stream_binding import entity_source_names
@@ -88,37 +90,37 @@ def _row_values(row, ordered_src, cql_by_src):
     return values
 
 
-def _both_ways(df, fn):
-    old = [fn(row) for _, row in df.iterrows()]
-    new = [fn(row) for row in iter_rows(df)]
-    return old, new
+def _row_by_row(df, fn):
+    """``fn`` of every row, read the old way: one ``pd.Series`` per row (``iterrows``)."""
+    return [fn(row) for _, row in df.iterrows()]
 
 
 @pytest.mark.parametrize("mode", ["multi", "combined"])
 def test_neo4j_props_identical(mode):
     for be in _bound(mode)["neo4j"].values():
-        old, new = _both_ways(be.df, lambda r: props_from_row(r, be.cfg))
-        assert old and _typed(old) == _typed(new)
+        old = _row_by_row(be.df, lambda r: _props(r, _node_plan(be.cfg, r.index)))
+        assert old and _typed(old) == _typed(node_props(be.df, be.cfg))
 
 
 @pytest.mark.parametrize("mode", ["multi", "combined"])
 def test_mongo_documents_identical(mode):
     for be in _bound(mode)["mongodb"].values():
-        old, new = _both_ways(be.df, lambda r: mongo_document_from_row(r, be.cfg))
-        assert old and _typed(old) == _typed(new)
+        columns = be.cfg.get("columns") or {}
+        old = _row_by_row(be.df, lambda r: _document(r, _document_plan(columns, r.index)))
+        assert old and _typed(old) == _typed(mongo_documents(be.df, be.cfg))
 
 
 @pytest.mark.parametrize("mode", ["multi", "combined"])
 def test_redis_payloads_identical(mode):
     def payload(row, cfg):
         try:
-            return redis_payload_from_row(row, cfg)
-        except ValueError as e:  # skipped rows must be skipped the same way
-            return f"ValueError:{e}"
+            return _json_value(row, _redis_plan(cfg, row.index))
+        except ValueError:  # a row with an empty key part is skipped
+            return None
 
     for be in _bound(mode)["redis"].values():
-        old, new = _both_ways(be.df, lambda r: payload(r, be.cfg))
-        assert old and _typed(old) == _typed(new)
+        old = [p for p in _row_by_row(be.df, lambda r: payload(r, be.cfg)) if p is not None]
+        assert old and _typed(old) == _typed(redis_payloads(be.df, be.cfg))
 
 
 @pytest.mark.parametrize("mode", ["multi", "combined"])

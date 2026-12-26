@@ -53,11 +53,6 @@ def _props(row, plan: _Plan) -> Dict[str, Any]:
     return {name: cell_scalar(row.get(src)) for name, src in plan}
 
 
-def props_from_row(row: pd.Series, ecfg: Dict[str, Any]) -> Dict[str, Any]:
-    """Build one node's property dict from a CSV row (flat columns only)."""
-    return _props(row, _node_plan(ecfg, row.index))
-
-
 def _key_map(names: Sequence[str], var: str) -> str:
     """Cypher map matching every key property: ``{rua: row.k.rua, n: row.k.n}``."""
     return "{" + ", ".join(f"{k}: {var}.{k}" for k in names) + "}"

@@ -26,9 +26,15 @@ _BOOL_WORDS = {"true", "false"}
 
 #: Declared ``db_type`` (its base name, upper case) -> the kind its column is cast to.
 _DB_TYPE_KIND: Dict[str, str] = {
-    **dict.fromkeys(("TEXT", "VARCHAR", "CHARACTER VARYING", "CHAR", "CHARACTER"), "string"),
     **dict.fromkeys(
-        ("SMALLINT", "INT2", "INTEGER", "INT", "INT4", "BIGINT", "INT8"), "integer"
+        ("TEXT", "VARCHAR", "CHARACTER VARYING", "CHAR", "CHARACTER", "BPCHAR", "CITEXT",
+         "ASCII"),
+        "string",
+    ),
+    **dict.fromkeys(
+        ("SMALLINT", "INT2", "INTEGER", "INT", "INT4", "BIGINT", "INT8", "TINYINT", "VARINT",
+         "SERIAL", "SERIAL2", "SERIAL4", "SERIAL8", "SMALLSERIAL", "BIGSERIAL"),
+        "integer",
     ),
     **dict.fromkeys(
         ("NUMERIC", "DECIMAL", "REAL", "FLOAT4", "DOUBLE PRECISION", "DOUBLE", "FLOAT8", "FLOAT"),

@@ -17,6 +17,8 @@ What each phase covers:
 - ``journal``: the part of ``write`` spent on before-images (rows and seconds),
   recorded only when the run journals.
 - ``rollback``: the time to undo a DBMS.
+- ``check`` and ``schema`` (``PRE_WRITE_PHASES``): the DBMS check and the target
+  schema check before a real import. Benchmark totals leave them out.
 
 These definitions are those of the published campaigns: changing one makes its
 numbers incomparable with theirs.
@@ -38,7 +40,8 @@ PHASES = ("infer", "validate", "write", "journal", "rollback")
 #: The DBMS check before a real import (TCP + login), one record per DBMS. Benchmark
 #: totals leave it out: it is measured on its own (benchmarks/v6).
 CHECK_PHASE = "check"
-#: The target schema check before the write, one record for every checked DBMS.
+#: The target schema check before the write: one record, ``(targets)``, for all the
+#: DBMSs checked together.
 SCHEMA_PHASE = "schema"
 #: What runs before the write; benchmark totals leave it out (see ``CHECK_PHASE``).
 PRE_WRITE_PHASES = frozenset({CHECK_PHASE, SCHEMA_PHASE})

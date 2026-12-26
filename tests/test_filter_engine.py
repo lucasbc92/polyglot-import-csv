@@ -87,3 +87,12 @@ def test_a_value_that_is_not_of_the_column_kind_is_refused(op, value):
     df = pd.DataFrame({"n": ["1", "2"]})
     with pytest.raises(BusinessException, match="not comparable"):
         apply_filters(df, [{"column": "n", "operator": op, "value": value}], {"n": "integer"})
+
+
+def test_a_filter_on_a_text_column_compares_as_text():
+    """A column declared TEXT keeps the kind "string", so ``qty > 5`` compares the
+    texts: "10" < "5" and "9" > "5". The README says so."""
+    df = pd.DataFrame({"qty": ["10", "9", "3"]})
+    flt = [{"column": "qty", "operator": ">", "value": 5}]
+    assert apply_filters(df, flt, {"qty": "string"})["qty"].tolist() == ["9"]
+    assert apply_filters(df, flt, {"qty": "integer"})["qty"].tolist() == ["10", "9"]

@@ -95,6 +95,13 @@ def test_entity_source_names():
     ("NUMERIC", "integer", "integer"),        # an integer is exact and fits
     ("BOOLEAN", "string", "string"),          # the DBMS reads "yes"; the cast would not
     ("JSONB", "string", "string"),            # a type the table does not know
+    ("BPCHAR(5)", "integer", "string"),       # PostgreSQL text types keep zeros too
+    ("CITEXT", "integer", "string"),
+    ("ASCII", "integer", "string"),           # Cassandra
+    ("SERIAL", "string", "integer"),
+    ("BIGSERIAL", "string", "integer"),
+    ("TINYINT", "string", "integer"),
+    ("VARINT", "string", "integer"),
     ("TEXT", "empty", "empty"),               # a column without values
     (None, "integer", "integer"),
 ])

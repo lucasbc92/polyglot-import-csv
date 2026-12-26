@@ -91,11 +91,6 @@ def _build_document_from_columns(row: pd.Series, columns: Dict[str, Any]) -> Dic
     return _document(row, _document_plan(columns, row.index))
 
 
-def mongo_document_from_row(row: pd.Series, entity_cfg: Dict[str, Any]) -> Dict[str, Any]:
-    """Build one BSON-ready dict from a CSV row (recursive columns; an array is skipped)."""
-    return _build_document_from_columns(row, entity_cfg.get("columns") or {})
-
-
 def mongo_documents(df: pd.DataFrame, entity_cfg: Dict[str, Any]) -> List[Dict[str, Any]]:
     """One BSON-ready dict per row of ``df`` (an array is skipped). The entity's columns
     are resolved once for the batch, not once per row."""
@@ -135,29 +130,15 @@ def _json_value(row: Any, plan: _RedisPlan) -> tuple[str, str]:
 
 
 def _hash_value(row: Any, plan: _RedisPlan) -> tuple[str, Dict[str, str]]:
+    """The key and the fields of a ``value_type: hash`` row: one field per non-key
+    column, holding ``_hash_text`` of the cell; a null cell leaves its field out (a
+    hash cannot hold a null)."""
     fields: Dict[str, str] = {}
     for name, src in plan[1]:
         value = cell_scalar(row.get(src))
         if value is not None:
             fields[name] = _hash_text(value)
     return _redis_key(row, plan), fields
-
-
-def redis_payload_from_row(row: pd.Series, entity_cfg: Dict[str, Any]) -> tuple[str, str]:
-    """Return (redis_key, redis_value_json) for a row.
-
-    The key comes from ``_redis_key``; the value holds every other column.
-    """
-    return _json_value(row, _redis_plan(entity_cfg, row.index))
-
-
-def redis_hash_from_row(row: pd.Series, entity_cfg: Dict[str, Any]) -> tuple[str, Dict[str, str]]:
-    """Return (redis_key, fields) for a row of a ``value_type: hash`` entity.
-
-    One field per non-key column, holding ``_hash_text`` of the cell; a null cell
-    leaves its field out (a hash cannot hold a null).
-    """
-    return _hash_value(row, _redis_plan(entity_cfg, row.index))
 
 
 def redis_payloads(df: pd.DataFrame, entity_cfg: Dict[str, Any]) -> List[tuple[str, Any]]:

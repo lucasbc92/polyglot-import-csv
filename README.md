@@ -162,7 +162,7 @@ An import runs in this order:
 
 The validation read reports these problems:
 
-- a value that does not convert to the type of its column, such as a malformed date in a column of dates. The type is the one inferred from the values, unless the column declares a `db_type`, which then decides: a column declared `TEXT` is never converted (`00123` keeps its zeros), and one declared as a number or a timestamp is converted to it. Two cases keep the inferred type: an integer column declared with a fractional type, and `BOOLEAN`, whose spellings the DBMS reads itself. Only the columns an entity maps, filters on or uses as a key are converted;
+- a value that does not convert to the type of its column, such as a malformed date in a column of dates. The type is the one inferred from the values, unless the column declares a `db_type`, which then decides: a column declared `TEXT` is never converted (`00123` keeps its zeros, and a filter on it compares text, so `"9" > "10"`), and one declared as a number or a timestamp is converted to it. Two cases keep the inferred type: an integer column declared with a fractional type, and `BOOLEAN`, whose spellings the DBMS reads itself. Only the columns an entity maps, filters on or uses as a key are converted;
 - a value that the declared `db_type` (PostgreSQL) or the CQL type (Cassandra) would refuse, such as text in a `BIGINT`, an integer out of range, an invalid `TIMESTAMP` or `DATE`, or a non-boolean in a `BOOLEAN`;
 - an integer beyond 64 bits in a column written to MongoDB or Neo4j, which refuse it;
 - an empty key: an empty `is_key` column (PostgreSQL, MongoDB, Redis, Neo4j) or an empty Cassandra partition or clustering column;
@@ -592,7 +592,7 @@ Uma importação segue esta ordem:
 
 A leitura de validação reporta estes problemas:
 
-- valor que não converte para o tipo da coluna, como uma data malformada em uma coluna de datas. O tipo é o inferido dos valores, a menos que a coluna declare um `db_type`, que então decide: uma coluna declarada `TEXT` nunca é convertida (`00123` mantém os zeros), e uma declarada como número ou *timestamp* é convertida para ele. Dois casos mantêm o tipo inferido: coluna de inteiros declarada com tipo fracionário, e `BOOLEAN`, cujas grafias o próprio SGBD interpreta. Só são convertidas as colunas que a entidade mapeia, filtra ou usa como chave;
+- valor que não converte para o tipo da coluna, como uma data malformada em uma coluna de datas. O tipo é o inferido dos valores, a menos que a coluna declare um `db_type`, que então decide: uma coluna declarada `TEXT` nunca é convertida (`00123` mantém os zeros, e um filtro nela compara texto, então `"9" > "10"`), e uma declarada como número ou *timestamp* é convertida para ele. Dois casos mantêm o tipo inferido: coluna de inteiros declarada com tipo fracionário, e `BOOLEAN`, cujas grafias o próprio SGBD interpreta. Só são convertidas as colunas que a entidade mapeia, filtra ou usa como chave;
 - valor que o `db_type` declarado (PostgreSQL) ou o tipo CQL (Cassandra) recusaria, como texto em `BIGINT`, inteiro fora da faixa, `TIMESTAMP` ou `DATE` inválido ou valor não booleano em `BOOLEAN`;
 - inteiro além de 64 bits em coluna gravada no MongoDB ou no Neo4j, que os recusam;
 - chave vazia: coluna `is_key` vazia (PostgreSQL, MongoDB, Redis, Neo4j) ou coluna de partição ou agrupamento do Cassandra vazia;

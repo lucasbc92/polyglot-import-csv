@@ -2760,6 +2760,9 @@ def test_cassandra_resolves_a_csv_column_position_against_the_source_header(monk
     ("BOOLEAN", "boolean"),
     ("VARCHAR(10)", "text"),
     ("JSONB", "text"),
+    ("TINYINT", "bigint"),
+    ("VARINT", "varint"),                     # bigint would overflow past 2**63
+    ("ASCII", "text"),
 ])
 def test_cassandra_reads_a_declared_type_like_the_cast(db_type, cql):
     """A column cast to a number must not be stored as text because its type has

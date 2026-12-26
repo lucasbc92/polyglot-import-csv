@@ -85,12 +85,16 @@ def _cassandra_type_for(spec: Dict[str, Any], kind: str) -> str:
     with the same vocabulary as the cast (``casting.db_type_kind``), so that
     ``NUMERIC(14,2)``, ``DOUBLE PRECISION`` or ``DATE`` get the type their values
     are cast to; from the inferred ``kind`` otherwise. A declared type the vocabulary
-    does not know is ``text``."""
+    does not know is ``text``. ``VARINT`` stays ``varint``: its values may not fit in
+    a ``bigint``."""
     db_type = spec.get("db_type")
     if not db_type:
         return _KIND_TO_CQL_TYPE.get(kind, "text")
-    if db_type_base(db_type) in ("BOOLEAN", "BOOL"):
+    base = db_type_base(db_type)
+    if base in ("BOOLEAN", "BOOL"):
         return "boolean"
+    if base == "VARINT":
+        return "varint"
     return _KIND_TO_CQL_TYPE.get(db_type_kind(db_type) or "string", "text")
 
 
